@@ -194,3 +194,24 @@ th{ color:var(--muted); font-weight:600; font-size:13px; }
 .cloud-status .btn-text:hover{ background:rgba(192,57,43,.25); }
 .cloud-status .status-btns{ display:flex; gap:8px; flex-wrap:wrap; }
 .cloud-status .raw-err{ display:block; margin-top:4px; padding:6px 8px; border-radius:6px; background:rgba(0,0,0,.06); font-size:11px; font-family:monospace; word-break:break-all; opacity:.85; }
+
+/* ============ 教师知识库：上传与导入（v2.24） ============ */
+.row.wrap{ flex-wrap:wrap; gap:8px; }
+.imp-file-btn{ display:inline-flex; align-items:center; cursor:pointer; }
+.imp-tip{ font-size:12px; line-height:1.5; margin:8px 0; }
+.imp-src{ background:rgba(34,160,110,.14); color:#1f8a5b; }
+.imp-thumb{ max-width:100%; max-height:140px; border-radius:8px; display:block; margin:6px 0; border:1px solid var(--line); }
+.imp-preview{ max-width:100%; max-height:220px; border-radius:10px; display:block; margin:0 auto 10px; border:1px solid var(--line); }
+.imp-field{ margin:8px 0; }
+.imp-field input, .imp-field textarea{ width:100%; box-sizing:border-box; }
+.imp-field textarea{ min-height:64px; }
+.imp-row{ margin-bottom:12px; }
+.imp-row textarea{ width:100%; box-sizing:border-box; margin:6px 0; }
+.imp-row .row input, .imp-row .row select{ min-width:0; }
+.imp-row .imp-ans{ flex:1; }
+.imp-opt{ font-size:12px; margin:4px 0; }
+#imp-list, #sb-out{ max-height:56vh; overflow:auto; }
+@media(max-width:600px){
+  .imp-row .row.wrap>*{ margin-bottom:6px; }
+  .imp-thumb{ max-height:110px; }
+}

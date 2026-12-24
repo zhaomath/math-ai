@@ -306,33 +306,217 @@
     App.go('#/teacher/grade');
   }
 
-  /* ---------- 题库管理 ---------- */
-  var bankSel=[];
+  /* ---------- 题库管理（v2.24：教师自助上传 + 云端同步 + 搜题） ---------- */
+  var bankSel=[], bankFilter='';
+  function bkNorm(s){ return String(s==null?'':s).toLowerCase().replace(/\s+/g,''); }
+  function kpOptions(){
+    return uniqueKP().map(function(k){ return '<option value="'+UI.esc(k)+'">'+UI.esc(k)+'</option>'; }).join('');
+  }
   function bank(){
-    var html = card('题库管理 · 苏教版知识点',
-      '<div class="row">'+
-      '<button class="btn btn-primary" id="bk-ai">AI 联网生成</button>'+
+    var html = card('📚 教师知识库 · 上传与搜题',
+      '<div class="row wrap">'+
+      '<label class="btn btn-primary imp-file-btn">📷 拍照/图片<input type="file" id="bk-img" accept="image/*" capture="environment" hidden></label>'+
+      '<button class="btn btn-primary" id="bk-paste">📋 批量粘贴</button>'+
+      '<button class="btn" id="bk-table">📊 Excel/CSV 导入</button>'+
+      '<button class="btn" id="bk-manual">✏️ 手工录入</button>'+
+      '</div>'+
+      '<div class="row wrap" style="margin-top:8px">'+
+      '<button class="btn" id="bk-search">🔍 搜题</button>'+
+      '<button class="btn" id="bk-ai">AI 生成</button>'+
       '<button class="btn" id="bk-kp">按知识点添加</button>'+
-      '<button class="btn" id="bk-manual">手动创建</button>'+
-      '<button class="btn" id="bk-pub">发布作业</button>'+
-      '</div>')+
-      card('我的题库（'+DB.get().questionBank.length+'题）', bankTable());
+      '<button class="btn btn-primary" id="bk-pub">发布作业（已选 '+bankSel.length+' 题）</button>'+
+      (bankSel.length?'<button class="btn btn-sm" id="bk-clear">清空选择</button>':'')+
+      '</div>'+
+      '<div class="muted imp-tip">上传习题自动识别题型与知识点，核对后入库；题库已纳入云端同步，多设备共享。</div>')+
+      card('我的题库（'+DB.get().questionBank.length+'题）',
+        '<div class="row"><input id="bk-q" style="flex:1" placeholder="搜题干 / 知识点 / 答案" value="'+UI.esc(bankFilter)+'"></div>'+
+        '<div id="bk-list">'+bankTable()+'</div>');
     return set(html, afterBank);
   }
   function bankTable(){
-    var list=DB.get().questionBank.slice(-30).reverse();
-    return '<div>'+list.map(function(q){
-      return '<div class="list-item"><div style="flex:1"><span class="tag">'+q.grade+'年级</span><span class="tag">'+UI.esc(q.kp)+'</span><span class="tag">'+UI.esc(q.type)+'</span><div>'+UI.esc(q.stem)+' = <b>'+UI.esc(q.answer)+'</b></div></div>'+
-        '<button class="btn btn-sm" data-pick="'+q.id+'">选入</button> <button class="btn btn-sm btn-danger" data-delq="'+q.id+'">删</button></div>';
-    }).join('')+'</div>';
+    var kw = bkNorm(bankFilter);
+    var list = DB.get().questionBank.slice().reverse().filter(function(q){
+      if(!kw) return true;
+      return bkNorm((q.stem||'')+' '+(q.kp||'')+' '+(q.answer||'')+' '+(q.type|| '')).indexOf(kw)>-1;
+    });
+    var show = list.slice(0,60);
+    return '<div class="muted imp-tip">'+(kw?('匹配 '+list.length+' 题'):'显示最近 '+show.length+' / '+list.length+' 题')+'</div>'+
+      '<div>'+(show.map(function(q){
+        return '<div class="list-item"><div style="flex:1"><span class="tag">'+q.grade+'年级</span><span class="tag">'+UI.esc(q.kp)+'</span><span class="tag">'+UI.esc(q.type)+'</span>'+
+          (q.source&&q.source!=='系统示例'?'<span class="tag imp-src">'+UI.esc(q.source)+'</span>':'')+
+          '<div>'+(q.img?'<img class="imp-thumb" src="'+q.img+'" alt="题目图片">':'')+UI.esc(q.stem)+
+          (q.options?'<div class="muted">'+q.options.map(function(o,i){return 'ABCD'[i]+'. '+UI.esc(o);}).join('　')+'</div>':'')+
+          ' = <b>'+UI.esc(q.answer)+'</b></div></div>'+
+          '<button class="btn btn-sm" data-pick="'+q.id+'">'+(bankSel.indexOf(q.id)>-1?'已选':'选入')+'</button> <button class="btn btn-sm btn-danger" data-delq="'+q.id+'">删</button></div>';
+      }).join('')||'<p class="muted">暂无题目，可用上方按钮上传或录入</p>')+'</div>';
   }
   function afterBank(){
-    document.getElementById('bk-ai').onclick=aiGen;
-    document.getElementById('bk-kp').onclick=kpAdd;
-    document.getElementById('bk-manual').onclick=manualAdd;
-    document.getElementById('bk-pub').onclick=publishHW;
-    document.querySelectorAll('[data-pick]').forEach(function(x){ x.onclick=function(){ bankSel.push(x.getAttribute('data-pick')); UI.toast('已选入，共'+bankSel.length+'题'); }; });
-    document.querySelectorAll('[data-delq]').forEach(function(x){ x.onclick=function(){ var db=DB.get(); db.questionBank=db.questionBank.filter(function(q){return q.id!==x.getAttribute('data-delq');}); DB.save(db); App.render(); }; });
+    var bind=function(id,fn){ var e=document.getElementById(id); if(e) e.onclick=fn; };
+    bind('bk-ai',aiGen); bind('bk-kp',kpAdd); bind('bk-manual',manualAdd);
+    bind('bk-pub',publishHW); bind('bk-search',searchBank); bind('bk-paste',bulkPaste);
+    bind('bk-table',importTable);
+    bind('bk-clear',function(){ bankSel=[]; App.render(); });
+    var fImg=document.getElementById('bk-img');
+    if(fImg) fImg.onchange=function(e){ var f=e.target.files[0]; if(f) uploadImage(f); e.target.value=''; };
+    var q=document.getElementById('bk-q');
+    if(q) q.oninput=function(){ bankFilter=q.value; var box=document.getElementById('bk-list'); if(box) box.innerHTML=bankTable(); bindBankRow(); };
+    bindBankRow();
+  }
+  function bindBankRow(){
+    document.querySelectorAll('[data-pick]').forEach(function(x){ x.onclick=function(){
+      var id=x.getAttribute('data-pick'), i=bankSel.indexOf(id);
+      if(i>-1) bankSel.splice(i,1); else bankSel.push(id);
+      UI.toast(i>-1?'已取消选择':'已选入，共'+bankSel.length+'题');
+      var box=document.getElementById('bk-list'); if(box) box.innerHTML=bankTable(); bindBankRow();
+      var pb=document.getElementById('bk-pub'); if(pb) pb.textContent='发布作业（已选 '+bankSel.length+' 题）';
+    }; });
+    document.querySelectorAll('[data-delq]').forEach(function(x){ x.onclick=function(){
+      var db=DB.get(); db.questionBank=db.questionBank.filter(function(q){return q.id!==x.getAttribute('data-delq');});
+      DB.save(db); App.render();
+    }; });
+  }
+
+  /* ---------- 统一核对入库弹窗（所有上传方式共用） ---------- */
+  function importRows(items){
+    return items.map(function(q,i){
+      return '<div class="q imp-row" data-imp="'+i+'">'+
+        '<div class="row wrap"><span class="tag">'+(i+1)+'</span>'+
+        '<select class="imp-type" data-i="'+i+'">'+['选择','判断','填空','竖式','口算','应用题'].map(function(t){return '<option'+(t===q.type?' selected':'')+'>'+t+'</option>';}).join('')+'</select>'+
+        '<input class="imp-kp" data-i="'+i+'" list="imp-kplist" value="'+UI.esc(q.kp||'')+'" placeholder="知识点" style="flex:1">'+
+        '<button class="btn btn-sm btn-danger imp-del" data-i="'+i+'">删</button></div>'+
+        (q.img?'<img class="imp-thumb" src="'+q.img+'" alt="题目图片">':'')+
+        '<textarea class="imp-stem" data-i="'+i+'" rows="2" placeholder="题干">'+UI.esc(q.stem||'')+'</textarea>'+
+        (q.options?'<div class="muted imp-opt">选项：'+q.options.map(function(o,j){return 'ABCD'[j]+'. '+UI.esc(o);}).join('　')+'</div>':'')+
+        '<div class="row"><input class="imp-ans" data-i="'+i+'" value="'+UI.esc(q.answer||'')+'" placeholder="标准答案" style="flex:1">'+
+        '<input class="imp-grade" data-i="'+i+'" type="number" min="1" max="6" value="'+(q.grade||3)+'" style="width:60px"></div></div>';
+    }).join('')+'<datalist id="imp-kplist">'+kpOptions()+'</datalist>';
+  }
+  function collectImportRows(items){
+    var out=[];
+    items.forEach(function(q,i){
+      var stemEl=document.querySelector('.imp-stem[data-i="'+i+'"]');
+      if(!stemEl) return;
+      var val=function(cls,def){ var e=document.querySelector('.'+cls+'[data-i="'+i+'"]'); return e ? e.value : def; };
+      out.push({ stem:stemEl.value.trim(), answer:val('imp-ans','').trim(),
+        type:val('imp-type','填空'), kp:val('imp-kp','').trim()||'综合应用',
+        grade:+val('imp-grade',3)||3, options:q.options||null, img:q.img||null, source:q.source||'教师上传' });
+    });
+    return out;
+  }
+  function confirmImport(list, title){
+    if(!list || !list.length){ UI.toast('没有解析到有效题目，请检查内容格式'); return; }
+    var d=global.Import.dedupe(list, DB.get().questionBank);
+    if(!d.list.length){ UI.toast('这些题已在题库中（跳过重复 '+d.skipped+' 题）'); return; }
+    var items=d.list.map(function(q){ return Object.assign({},q); });
+    var body='<div class="muted imp-tip">共解析 '+list.length+' 题，去重后 '+items.length+' 题'+(d.skipped?'（跳过重复 '+d.skipped+' 题）':'')+'。请核对后入库：</div>'+
+      '<div id="imp-list">'+importRows(items)+'</div>';
+    UI.modal({ title:title||'核对导入题目', body:body, actions:[
+      {label:'取消',cls:'',onClick:function(c){c();}},
+      {label:'确认入库（'+items.length+'题）',cls:'btn-primary',onClick:async function(c){
+        var list2=collectImportRows(items).filter(function(q){ return !!q.stem; });
+        if(!list2.length){ UI.toast('没有可入库的题目'); return; }
+        var r=await global.Import.addQuestions(list2);
+        var noAns=list2.filter(function(q){ return !q.answer; }).length;
+        UI.toast((r.sync&&r.sync.ok?'已入库 '+r.added.length+' 题并同步云端':'已入库 '+r.added.length+' 题到本机，云端同步失败请点 🔄 重试')+(noAns?'（'+noAns+'题待补答案）':''), r.sync&&r.sync.ok?2800:6000);
+        c(); App.render();
+      }}
+    ]});
+    document.querySelectorAll('.imp-del').forEach(function(b){
+      b.onclick=function(){ var row=document.querySelector('.imp-row[data-imp="'+b.getAttribute('data-i')+'"]'); if(row) row.remove(); };
+    });
+  }
+
+  /* ---------- 四种上传方式 ---------- */
+  function bulkPaste(){
+    var body='<div class="row wrap"><label>默认年级<select id="bp-grade">'+[1,2,3,4,5,6].map(function(g){return '<option value="'+g+'">'+g+'年级</option>';}).join('')+'</select></label>'+
+      '<label style="flex:1">默认知识点<select id="bp-kp"><option value="">自动识别</option>'+kpOptions()+'</select></label></div>'+
+      '<div class="muted imp-tip">按题号分行；用「答案：」标答案，A./B./C./D. 标选项。自动识别题型与知识点。</div>'+
+      '<textarea id="bp-text" rows="9" placeholder="1. 一个长方形长5厘米、宽3厘米，面积是多少平方厘米？&#10;答案：15平方厘米&#10;&#10;2. 23×4=&#10;A. 82  B. 92  C. 72&#10;答案：B"></textarea>';
+    UI.modal({ title:'📋 批量粘贴习题', body:body, actions:[
+      {label:'取消',cls:'',onClick:function(c){c();}},
+      {label:'解析并核对',cls:'btn-primary',onClick:function(c){
+        var qs=global.Import.parseText(document.getElementById('bp-text').value,
+          { grade:+document.getElementById('bp-grade').value, kp:document.getElementById('bp-kp').value||null });
+        c(); confirmImport(qs,'批量粘贴 · 核对题目');
+      }}
+    ]});
+  }
+  function importTable(){
+    var body='<div class="muted imp-tip">可直接粘贴 Excel 复制的表格（表头：题干、答案、题型、知识点、年级、选项），或选 .csv/.tsv 文件。若中文乱码，请从 Excel 直接复制粘贴。</div>'+
+      '<label class="btn imp-file-btn">📁 选择 CSV / TSV 文件<input type="file" id="it-file" accept=".csv,.tsv,.txt" hidden></label>'+
+      '<div id="it-fname" class="muted imp-tip"></div>'+
+      '<textarea id="it-text" rows="8" placeholder="题干&#9;答案&#9;题型&#9;知识点&#9;年级&#10;一个长方形长5厘米、宽3厘米，面积是多少？&#9;15平方厘米&#9;应用题&#9;长方形正方形面积&#9;3"></textarea>';
+    UI.modal({ title:'📊 表格导入习题', body:body, actions:[
+      {label:'取消',cls:'',onClick:function(c){c();}},
+      {label:'解析并核对',cls:'btn-primary',onClick:function(c){
+        var qs=global.Import.parseTable(document.getElementById('it-text').value,{grade:3});
+        c(); confirmImport(qs,'表格导入 · 核对题目');
+      }}
+    ]});
+    document.getElementById('it-file').onchange=function(e){
+      var f=e.target.files[0]; if(!f) return;
+      var r=new FileReader(); r.onload=function(ev){
+        document.getElementById('it-text').value=ev.target.result;
+        document.getElementById('it-fname').textContent='已读取：'+f.name;
+      }; r.readAsText(f,'UTF-8');
+    };
+  }
+  function uploadImage(file){
+    global.Import.compressImage(file).then(function(dataUrl){
+      var body='<img class="imp-preview" src="'+dataUrl+'" alt="题目图片">'+
+        '<div class="muted imp-tip">图片已压缩为题目附图。请对照图片填写题干与答案（下一步接入 AI 识图后可自动识别）。</div>'+
+        '<div class="row wrap"><label>年级<select id="ui-grade">'+[1,2,3,4,5,6].map(function(g){return '<option value="'+g+'">'+g+'年级</option>';}).join('')+'</select></label>'+
+        '<label style="flex:1">题型<select id="ui-type"><option value="">自动识别</option>'+['选择','判断','填空','竖式','口算','应用题'].map(function(t){return '<option>'+t+'</option>';}).join('')+'</select></label></div>'+
+        '<div class="imp-field">知识点<input id="ui-kp" list="imp-kplist" placeholder="留空自动识别"></div>'+
+        '<div class="imp-field">题干<textarea id="ui-stem" rows="3" placeholder="对照图片输入题干"></textarea></div>'+
+        '<div class="imp-field">标准答案<input id="ui-ans" placeholder="答案"></div>'+
+        '<datalist id="imp-kplist">'+kpOptions()+'</datalist>';
+      UI.modal({ title:'📷 拍照/图片录入', body:body, actions:[
+        {label:'取消',cls:'',onClick:function(c){c();}},
+        {label:'保存题目',cls:'btn-primary',onClick:async function(c){
+          var stem=document.getElementById('ui-stem').value.trim();
+          if(!stem){ UI.toast('请先输入题干'); return; }
+          var grade=+document.getElementById('ui-grade').value, ans=document.getElementById('ui-ans').value.trim();
+          var q={ stem:stem, answer:ans, type:document.getElementById('ui-type').value||global.Import.detectType(stem,null,ans),
+            kp:document.getElementById('ui-kp').value.trim()||global.Import.detectKP(stem,grade),
+            grade:grade, img:dataUrl, source:'拍照上传' };
+          var r=await global.Import.addQuestions([q]);
+          UI.toast(r.sync&&r.sync.ok?'已入库并同步云端':'已存本机，云端同步失败请点 🔄 重试', 3000);
+          c(); App.render();
+        }}
+      ]});
+    }).catch(function(err){ UI.toast(err.message||'图片处理失败'); });
+  }
+  function searchBank(){
+    var body='<input id="sb-q" style="width:100%" placeholder="输入题干关键词，搜自建题库">'+
+      '<div id="sb-out" class="muted imp-tip">输入后自动匹配题库中的相似题</div>';
+    var closeSearch=UI.modal({ title:'🔍 搜题（教师自建题库）', body:body,
+      actions:[{label:'关闭',cls:'btn-primary',onClick:function(c){c();App.render();}}]});
+    var inp=document.getElementById('sb-q');
+    inp.oninput=function(){
+      var v=inp.value.trim(), out=document.getElementById('sb-out');
+      if(!v){ out.innerHTML='<span class="muted">输入后自动匹配题库中的相似题</span>'; return; }
+      var hits=global.Import.findSimilar(v, DB.get().questionBank, 8);
+      if(!hits.length){ out.innerHTML='<p class="muted">题库暂无相似题，可用「批量粘贴 / 拍照上传」把它加入知识库。</p>'; return; }
+      out.innerHTML=hits.map(function(h,i){
+        var q=h.q;
+        return '<div class="q"><div class="q-meta"><span class="tag">匹配度 '+Math.round(h.score*100)+'%</span><span class="tag">'+UI.esc(q.type)+'</span><span class="tag">'+UI.esc(q.kp)+'</span></div>'+
+          '<div>'+(q.img?'<img class="imp-thumb" src="'+q.img+'" alt="题目图片">':'')+UI.esc(q.stem)+
+          (q.options?'<div class="muted">'+q.options.map(function(o,j){return 'ABCD'[j]+'. '+UI.esc(o);}).join('　')+'</div>':'')+
+          '<div style="margin-top:6px">标准答案：<b>'+UI.esc(q.answer)+'</b></div></div>'+
+          '<div class="row" style="margin-top:6px">'+
+          '<button class="btn btn-sm" data-sbpick="'+q.id+'">选入作业</button>'+
+          '<button class="btn btn-sm" data-sbana="'+i+'">📖 文字解析</button></div></div>';
+      }).join('');
+      out.querySelectorAll('[data-sbpick]').forEach(function(b){
+        b.onclick=function(){ var id=b.getAttribute('data-sbpick'); if(bankSel.indexOf(id)<0) bankSel.push(id); UI.toast('已选入作业，共'+bankSel.length+'题'); };
+      });
+      out.querySelectorAll('[data-sbana]').forEach(function(b){
+        b.onclick=function(){ var q=hits[+b.getAttribute('data-sbana')].q; closeSearch();
+          if(global.Analysis) global.Analysis.modal(q,{errorType:'',reason:'',type:q.type,kp:q.kp,answer:q.answer}); };
+      });
+    };
+    setTimeout(function(){ inp.focus(); },50);
   }
   function aiGen(){
     var kps=uniqueKP();
@@ -361,12 +545,38 @@
     }; });
   }
   function manualAdd(){
-    var kps=uniqueKP();
-    var body='年级<input id="ma-g" type="number" min="1" max="6" value="3"><br><br>知识点<input id="ma-kp" list="kplist"><datalist id="kplist">'+kps.map(function(k){return '<option value="'+k+'">';}).join('')+'</datalist><br><br>题型<select id="ma-t">'+['口算','竖式','应用题','填空','选择'].map(function(t){return '<option>'+t+'</option>';}).join('')+'</select><br><br>题干<textarea id="ma-stem"></textarea><br><br>答案<input id="ma-a"><br><br>选项(选择题用,逗号分隔)<input id="ma-o">';
-    UI.modal({ title:'手动创建题目', body:body, actions:[
-      {label:'取消',cls:''},{label:'保存',cls:'btn-primary',onClick:function(c){ var db=DB.get();
-        db.questionBank.push({id:DB.uid('q'),grade:+document.getElementById('ma-g').value,kp:document.getElementById('ma-kp').value,type:document.getElementById('ma-t').value,stem:document.getElementById('ma-stem').value,answer:document.getElementById('ma-a').value,options:document.getElementById('ma-o').value||null}); DB.save(db); UI.toast('已保存'); c(); App.render(); }}
+    var body='<div class="row wrap"><label>年级<input id="ma-g" type="number" min="1" max="6" value="3" style="width:70px"></label>'+
+      '<label style="flex:1">题型<select id="ma-t"><option value="">自动识别</option>'+['选择','判断','填空','竖式','口算','应用题'].map(function(t){return '<option>'+t+'</option>';}).join('')+'</select></label></div>'+
+      '<div class="imp-field">知识点<input id="ma-kp" list="imp-kplist" placeholder="留空自动识别"></div>'+
+      '<div class="imp-field">题干<textarea id="ma-stem" rows="3" placeholder="输入题干，题型与知识点会自动建议"></textarea></div>'+
+      '<div class="imp-field">标准答案<input id="ma-a"></div>'+
+      '<div class="imp-field">选项（选择题用，逗号分隔）<input id="ma-o"></div>'+
+      '<div class="imp-field">题目图片（可选）<label class="btn btn-sm imp-file-btn">📷 添加图片<input type="file" id="ma-img" accept="image/*" hidden></label><span id="ma-img-tip" class="muted"></span></div>'+
+      '<datalist id="imp-kplist">'+kpOptions()+'</datalist>';
+    var imgData=null;
+    UI.modal({ title:'✏️ 手工录入题目', body:body, actions:[
+      {label:'取消',cls:''},{label:'保存',cls:'btn-primary',onClick:async function(c){
+        var stem=document.getElementById('ma-stem').value.trim();
+        if(!stem){ UI.toast('请填写题干'); return; }
+        var grade=+document.getElementById('ma-g').value||3, ans=document.getElementById('ma-a').value.trim();
+        var optRaw=document.getElementById('ma-o').value.trim();
+        var options=optRaw?optRaw.split(/[,，|]/).map(function(s){return s.trim();}).filter(Boolean):null;
+        var q={ id:DB.uid('q'), grade:grade,
+          kp:document.getElementById('ma-kp').value.trim()||global.Import.detectKP(stem,grade),
+          type:document.getElementById('ma-t').value||global.Import.detectType(stem,options,ans),
+          stem:stem, answer:ans, options:options, img:imgData, source:'手工录入' };
+        var db=DB.get(); db.questionBank.push(q);
+        var sync=await DB.save(db);
+        UI.toast(sync&&sync.ok?'已保存并同步云端':'已存本机，云端同步失败请点 🔄 重试', sync&&sync.ok?2200:6000);
+        c(); App.render();
+      }}
     ]});
+    var fi=document.getElementById('ma-img');
+    if(fi) fi.onchange=function(e){
+      var f=e.target.files[0]; if(!f) return;
+      global.Import.compressImage(f).then(function(d){ imgData=d; document.getElementById('ma-img-tip').textContent='已添加图片'; })
+        .catch(function(err){ UI.toast(err.message||'图片处理失败'); });
+    };
   }
   function publishHW(){
     if(!bankSel.length){ UI.toast('请先在题库中点“选入”题目'); return; }
@@ -421,7 +631,7 @@
   function points(n){ return '<span class="points-badge">⭐ '+n+'</span>'; }
 
   // 全局：AI生成弹窗内“加入题库”
-  global.__addQ=function(enc){ var q=JSON.parse(decodeURIComponent(enc)); var db=DB.get(); db.questionBank.push({id:DB.uid('q'),grade:q.grade,kp:q.kp,type:q.type,stem:q.stem,answer:q.answer,options:q.options||null}); DB.save(db); UI.toast('已加入题库'); };
+  global.__addQ=function(enc){ var q=JSON.parse(decodeURIComponent(enc)); var db=DB.get(); db.questionBank.push({id:DB.uid('q'),grade:q.grade,kp:q.kp,type:q.type,stem:q.stem,answer:q.answer,options:q.options||null,source:'AI生成'}); DB.save(db); UI.toast('已加入题库并同步云端'); };
 
   global.Teacher = { render:render };
 })(window);

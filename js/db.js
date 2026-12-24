@@ -3,8 +3,8 @@
  *  - 本地：localStorage 持久化（同步语义不变，三端 UI / ai.js 无需改动）
  *  - 云端：启用 CloudBase 时，save 触发后台「集合级整体快照」同步，
  *          启动 init 时从云端拉取合并。本地始终是快取，断网可用。
- * 同步集合：users / classes / homework / submissions / wrongBook
- * （questionBank 由前端 KP 在前端生成，不纳入云端同步）
+ * 同步集合：users / classes / homework / submissions / wrongBook / questionBank
+ * （v2.24 起 questionBank 纳入云端同步，教师上传的习题可跨设备共享）
  * ========================================================= */
 (function (global) {
   'use strict';
@@ -13,7 +13,7 @@
 
   // 云端同步配置
   var SYNC_COLL = 'sync';                       // 云端集合名
-  var SYNC_NAMES = ['users','classes','homework','submissions','wrongBook'];
+  var SYNC_NAMES = ['users','classes','homework','submissions','wrongBook','questionBank'];
 
   /* ---------- 苏教版 1-6 年级知识点与出题模板 ---------- */
   var KP = [
@@ -62,8 +62,9 @@
   function reset(){ localStorage.removeItem(KEY); return get(); }
 
   function emptyDb(){
+    // 云端模式不预生成演示题：题库以云端 questionBank 文档为唯一权威，避免多设备生成不同随机题导致重复
     return { users:[], classes:[], students:[], parents:[], homework:[], submissions:[],
-             questionBank: buildQuestionBank(), wrongBook:[] };
+             questionBank: (global.CB && CB.enabled) ? [] : buildQuestionBank(), wrongBook:[] };
   }
 
   function getSession(){ try{ return JSON.parse(localStorage.getItem(SKEY)); }catch(e){ return null; } }
@@ -258,11 +259,17 @@
           }
         }
       });
+      // v2.24：首次把 questionBank 纳入同步时云端尚无该文档，本地若为空则生成一次示例题并上云；
+      // 之后云端题库即唯一权威，各设备不再各自随机生成，避免重复。
+      var hasCloudBank = docs.some(function(d){ return d && d.name==='questionBank'; });
+      if(!hasCloudBank && (!db.questionBank || !db.questionBank.length)){
+        db.questionBank = buildQuestionBank();
+      }
       var normalizeChanged = normalize(db);            // 以 users 为权威源补齐 students / parents
       var after = JSON.stringify(db);
       var changed = (after !== before) || normalizeChanged;
       if(changed) localStorage.setItem(KEY, after);     // 仅在真有变化时写回，避免无谓写入与无限重绘
-      if(normalizeChanged) pushToCloud(db);             // 把补齐后的数据回写云端，保证各端一致
+      if(normalizeChanged || !hasCloudBank) pushToCloud(db); // 把补齐后的数据回写云端，保证各端一致
       CB._lastSyncAt = Date.now();
       localStorage.setItem(KEY+'_last_sync', String(CB._lastSyncAt));
       return {ok:true, changed:changed};
@@ -294,14 +301,15 @@
     }
   }
 
-  /* ---------- 知识点题库（前端生成，不云端同步） ---------- */
+  /* ---------- 系统示例题库（确定性 ID，v2.24 起纳入云端同步） ---------- */
   function buildQuestionBank(){
     var qb=[];
-    KP.forEach(function(k){
+    KP.forEach(function(k,ki){
       for(var i=0;i<2;i++){
         var m=k.make();
-        qb.push({ id:uid('q'), grade:k.grade, kp:k.name, type:k.type,
-          stem:m.q, answer:String(m.a), options:m.options||null });
+        // 固定 ID 保证多设备合并时不会把同一道示例题重复累加
+        qb.push({ id:'q_def_'+ki+'_'+i, grade:k.grade, kp:k.name, type:k.type,
+          stem:m.q, answer:String(m.a), options:m.options||null, source:'系统示例' });
       }
     });
     return qb;
