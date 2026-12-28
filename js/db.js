@@ -13,7 +13,7 @@
 
   // 云端同步配置
   var SYNC_COLL = 'sync';                       // 云端集合名
-  var SYNC_NAMES = ['users','classes','homework','submissions','wrongBook','questionBank'];
+  var SYNC_NAMES = ['users','classes','homework','submissions','wrongBook','questionBank','units','challenges','challengeRecords'];
 
   /* ---------- 苏教版 1-6 年级知识点与出题模板 ---------- */
   var KP = [
@@ -35,6 +35,180 @@
     { grade:6, name:'分数乘除', type:'口算', make:function(){ var a=rand(2,9); return {q:a+'×1/'+a+'=', a:1}; } },
     { grade:6, name:'圆的周长面积', type:'应用题', make:function(){ var r=rand(2,10); return {q:'一个圆半径'+r+'cm（π取3.14），面积是____cm²。', a:fix(3.14*r*r)}; } },
     { grade:6, name:'百分数', type:'填空', make:function(){ var n=rand(1,9)*10; return {q:n+'是50的____%。', a:(n*2)}; } }
+  ];
+
+  /* ---------- 苏教版六年级上册：单元 + 知识点（含简单/困难/挑战三档出题） ---------- */
+  var UNITS_6U = [
+    { id:'u61', name:'长方体和正方体', icon:'🧊', desc:'表面积、体积与容积' },
+    { id:'u62', name:'分数乘法', icon:'✖️', desc:'分数乘整数、乘分数与倒数' },
+    { id:'u63', name:'分数除法', icon:'➗', desc:'分数除法与倒数的应用' },
+    { id:'u64', name:'解决问题的策略', icon:'🧠', desc:'假设法、替换策略与方程思想' },
+    { id:'u65', name:'认识多位数', icon:'🔢', desc:'数位、读写与近似数' },
+    { id:'u66', name:'分数四则混合运算', icon:'🧮', desc:'运算顺序与简便计算' },
+    { id:'u67', name:'百分数', icon:'％', desc:'百分数意义、互化与实际问题' },
+    { id:'u68', name:'扇形统计图', icon:'🥧', desc:'统计图选择、占比与平均数' }
+  ];
+
+  /* 分数工具：化简并输出 */
+  function gcd(a,b){ return b? gcd(b,a%b) : a; }
+  function frac(n,d){ if(!d) return '0'; var g=gcd(Math.abs(n),Math.abs(d)); n=n/g; d=d/g; if(d<0){ n=-n; d=-d; } return d===1? String(n) : n+'/'+d; }
+  function pct(n){ return Math.round(n*1000)/10; }
+
+  /* d: 1=简单 2=困难 3=挑战 */
+  var KP6U = [
+    /* ---- 长方体和正方体 ---- */
+    { unit:'u61', unitName:'长方体和正方体', grade:6, name:'长方体正方体特征', type:'填空', make:function(d){
+      if(d>=3) return {q:'正方体的棱长是 4 厘米，它的棱长总和是 ____ 厘米。', a:'24'};
+      if(d===2) return {q:'长方体有 ____ 个面。', a:'6'};
+      return {q:'长方体相对的面大小 ____（填"相等"或"不相等"）。', a:'相等'};
+    }},
+    { unit:'u61', unitName:'长方体和正方体', grade:6, name:'长方体表面积', type:'应用题', make:function(d){
+      var l=rand(3,9), w=rand(2,6), h=rand(2,5);
+      if(d>=3) return {q:'一个长方体长'+l+'cm、宽'+w+'cm、高'+h+'cm，表面积是____cm²。', a:(2*(l*w+l*h+w*h))};
+      if(d===2) return {q:'一个正方体棱长'+l+'cm，表面积是____cm²。', a:(6*l*l)};
+      return {q:'一个长方体长'+l+'cm、宽'+w+'cm、高'+h+'cm，表面积是____cm²。', a:(2*(l*w+l*h+w*h))};
+    }},
+    { unit:'u61', unitName:'长方体和正方体', grade:6, name:'长方体体积', type:'填空', make:function(d){
+      var l=rand(3,9), w=rand(2,6), h=rand(2,5);
+      if(d>=3) return {q:'一个正方体水箱棱长'+l+'分米，最多能装水____升（水面到箱顶）。', a:(l*l*l)};
+      if(d===2) return {q:'一个长方体长'+l+'cm、宽'+w+'cm、高'+h+'cm，体积是____cm³。', a:(l*w*h)};
+      return {q:'一个长方体长'+l+'cm、宽'+w+'cm、高'+h+'cm，体积是____cm³。', a:(l*w*h)};
+    }},
+    { unit:'u61', unitName:'长方体和正方体', grade:6, name:'容积与单位换算', type:'填空', make:function(d){
+      var v=rand(2,9)*5;
+      if(d>=3){ var v3=9*rand(1,4); return {q:'一个正方体水箱棱长 3 分米（容积 27 升），装入 '+v3+' 升水后，水面离箱顶 ____ 分米。', a:(3-v3/9)}; }
+      if(d===2) return {q:'一个水箱容积是'+v+'升，合____立方分米。', a:(v)};
+      return {q:'1 立方分米 = ____升，1 升 = ____立方厘米。', a:'1,1000'};
+    }},
+    /* ---- 分数乘法 ---- */
+    { unit:'u62', unitName:'分数乘法', grade:6, name:'分数乘整数', type:'口算', make:function(d){
+      var a=rand(1,5), b=rand(2,9), c=rand(2,9);
+      if(d>=3) return {q:frac(a,b)+' × '+frac(b,a)+' × '+c+' = ____', a:String(c)};
+      if(d===2) return {q:frac(a,b)+' × '+c+' = ____', a:frac(a*c,b)};
+      return {q:a+'/4 × '+c+' = ____', a:frac(a*c,4)};
+    }},
+    { unit:'u62', unitName:'分数乘法', grade:6, name:'分数乘分数', type:'填空', make:function(d){
+      var a=rand(1,5), b=rand(2,7), c=rand(1,5), e=rand(2,7);
+      if(d>=3) return {q:frac(a,b)+' × '+frac(c,e)+' × '+frac(e,c)+' = ____', a:frac(a,b)};
+      if(d===2) return {q:frac(a,b)+' × '+frac(c,e)+' = ____（结果化成最简分数）', a:frac(a*c,b*e)};
+      return {q:'2/3 × 3/4 = ____（结果化成最简分数）', a:'1/2'};
+    }},
+    { unit:'u62', unitName:'分数乘法', grade:6, name:'小数乘分数', type:'填空', make:function(d){
+      if(d>=3) return {q:'0.25 × 2/3 × 12 = ____', a:'2'};
+      if(d===2) return {q:'0.5 × 2/3 = ____（结果化成最简分数）', a:'1/3'};
+      return {q:'0.4 × 1/2 = ____（结果化成最简分数）', a:'1/5'};
+    }},
+    { unit:'u62', unitName:'分数乘法', grade:6, name:'倒数', type:'填空', make:function(d){
+      var a=rand(2,9), b=rand(2,9);
+      if(d>=3) return {q:'0.5 的倒数是 ____，1/7 的倒数是 ____。', a:'2,7'};
+      if(d===2) return {q:frac(a,b)+' 的倒数是 ____（化成最简分数）。', a:frac(b,a)};
+      return {q:'5/8 的倒数是 ____（化成最简分数）。', a:'8/5'};
+    }},
+    /* ---- 分数除法 ---- */
+    { unit:'u63', unitName:'分数除法', grade:6, name:'分数除以整数', type:'口算', make:function(d){
+      var a=rand(1,5), b=rand(2,9), c=rand(2,6);
+      if(d>=3) return {q:frac(a,b)+' ÷ '+c+' ÷ '+frac(1,c)+' = ____', a:frac(a,b)};
+      if(d===2) return {q:frac(a,b)+' ÷ '+c+' = ____', a:frac(a,b*c)};
+      return {q:'3/4 ÷ 3 = ____', a:'1/4'};
+    }},
+    { unit:'u63', unitName:'分数除法', grade:6, name:'分数除以分数', type:'填空', make:function(d){
+      var a=rand(1,4), b=rand(2,7), c=rand(1,4), e=rand(2,7);
+      if(d>=3) return {q:frac(a,b)+' ÷ '+frac(c,e)+' × '+frac(c,e)+' = ____', a:frac(a,b)};
+      if(d===2) return {q:frac(a,b)+' ÷ '+frac(c,e)+' = ____（结果化成最简分数）', a:frac(a*e,b*c)};
+      return {q:'2/3 ÷ 4/5 = ____（结果化成最简分数）', a:'5/6'};
+    }},
+    { unit:'u63', unitName:'分数除法', grade:6, name:'已知几分之几求整体', type:'应用题', make:function(d){
+      var n=rand(2,9)*2, k=rand(2,5);
+      if(d>=3) return {q:'一个数的 '+frac(2,k)+' 是 '+n+'，这个数是 ____。', a:(n*k/2)};
+      if(d===2) return {q:'一本书的 '+frac(1,k)+' 是 '+n+' 页，全书有 ____ 页。', a:(n*k)};
+      return {q:'一个数的 3/4 是 12，这个数是 ____。', a:'16'};
+    }},
+    /* ---- 解决问题的策略 ---- */
+    { unit:'u64', unitName:'解决问题的策略', grade:6, name:'假设法', type:'应用题', make:function(d){
+      var h=rand(3,8), r=rand(1,h-1), c=h-r;
+      if(d>=3) return {q:'鸡兔同笼，共有 '+h+' 个头、'+(2*c+4*r)+' 只脚，鸡有 ____ 只。', a:c};
+      if(d===2) return {q:'鸡兔同笼，共有 '+h+' 个头、'+(2*c+4*r)+' 只脚，兔有 ____ 只。', a:r};
+      return {q:'鸡兔同笼，共有 10 个头、28 只脚，鸡有 ____ 只。', a:'4'};
+    }},
+    { unit:'u64', unitName:'解决问题的策略', grade:6, name:'替换策略', type:'填空', make:function(d){
+      if(d>=3) return {q:'1 个西瓜和 3 个苹果一样重，1 个苹果和 2 个桃一样重，1 个西瓜和 ____ 个桃一样重。', a:'6'};
+      if(d===2) return {q:'1 个西瓜与 3 个苹果一样重，1 个西瓜重 6 千克，1 个苹果重 ____ 千克。', a:'2'};
+      return {q:'1 个西瓜与 3 个苹果一样重，1 个苹果与 2 个桃一样重，1 个西瓜与 ____ 个桃一样重。', a:'6'};
+    }},
+    { unit:'u64', unitName:'解决问题的策略', grade:6, name:'方程思想', type:'应用题', make:function(d){
+      var p=rand(5,9), b=rand(3,7);
+      if(d>=3) return {q:'买 3 支笔和 2 个本子共 '+(3*p+2*b)+' 元，买 1 支笔和 2 个本子共 '+(p+2*b)+' 元，1 个本子 ____ 元。', a:b};
+      if(d===2) return {q:'买 3 支笔和 2 个本子共 '+(3*p+2*b)+' 元，买 1 支笔和 2 个本子共 '+(p+2*b)+' 元，1 支笔 ____ 元。', a:p};
+      return {q:'买 3 支笔和 2 个本子共 21 元，买 1 支笔和 2 个本子共 13 元，1 支笔 ____ 元。', a:'8'};
+    }},
+    /* ---- 认识多位数 ---- */
+    { unit:'u65', unitName:'认识多位数', grade:6, name:'数位与计数单位', type:'填空', make:function(d){
+      if(d>=3) return {q:'把 45028 写成用万作单位是 ____ 万。', a:'4.5028'};
+      if(d===2) return {q:'在 4 5 0 2 8 中，最高位是 ____ 位，表示 ____ 万。', a:'万,4'};
+      return {q:'在 4 5 0 2 8 中，从右起第 1 位是 ____ 位。', a:'个'};
+    }},
+    { unit:'u65', unitName:'认识多位数', grade:6, name:'读数与写数', type:'填空', make:function(d){
+      if(d>=3) return {q:'六百零五万四千写作 ____，省略万位后面的尾数约是 ____ 万。', a:'6054000,605'};
+      if(d===2) return {q:'三十五万六千写作 ____。', a:'356000'};
+      return {q:'八十万零五百写作 ____。', a:'800500'};
+    }},
+    { unit:'u65', unitName:'认识多位数', grade:6, name:'改写与近似数', type:'填空', make:function(d){
+      if(d>=3) return {q:'把 649000 改写成用万作单位是 ____ 万，精确到万位是 ____ 万。', a:'64.9,65'};
+      if(d===2) return {q:'把 649000 改写成用万作单位是 ____ 万。', a:'64.9'};
+      return {q:'把 38000 改写成用万作单位是 ____ 万。', a:'3.8'};
+    }},
+    /* ---- 分数四则混合运算 ---- */
+    { unit:'u66', unitName:'分数四则混合运算', grade:6, name:'运算顺序', type:'填空', make:function(d){
+      if(d>=3) return {q:'3/4 ÷ (1 - 1/2) = ____（结果化成最简分数）', a:'3/2'};
+      if(d===2) return {q:'2/3 + 1/2 × 3/4 = ____（结果化成最简分数）', a:frac(2*8+3*3,24)};
+      return {q:'先算乘除后算加减：1/2 + 1/4 × 2 = ____', a:'1'};
+    }},
+    { unit:'u66', unitName:'分数四则混合运算', grade:6, name:'简便计算', type:'填空', make:function(d){
+      if(d>=3) return {q:'3/8 × 5/9 + 3/8 × 4/9 + 3/8 = ____（结果化成最简分数）', a:frac(6,8)};
+      if(d===2) return {q:'3/8 × 5/9 + 3/8 × 4/9 = ____（结果化成最简分数）', a:'3/8'};
+      return {q:'1/7 + 2/7 + 4/7 = ____', a:'1'};
+    }},
+    /* ---- 百分数 ---- */
+    { unit:'u67', unitName:'百分数', grade:6, name:'百分数的意义', type:'填空', make:function(d){
+      var w=rand(2,9)*10, s=rand(1,3)*10;
+      if(d>=3) return {q:'在 '+w+' 克水中加入 '+s+' 克盐，盐占盐水的 ____%。', a:pct(s/(w+s))};
+      if(d===2) return {q:'在 200 克水中加入 50 克盐，盐占盐水的 ____%。', a:'20'};
+      return {q:'100 克的盐水中含盐 20 克，盐占盐水的 ____%。', a:'20'};
+    }},
+    { unit:'u67', unitName:'百分数', grade:6, name:'百分数与分数小数互化', type:'填空', make:function(d){
+      if(d>=3) return {q:'0.125 = ____%。', a:'12.5'};
+      if(d===2) return {q:'0.75 = ____%。', a:'75'};
+      return {q:'25% 化成小数是 ____。', a:'0.25'};
+    }},
+    { unit:'u67', unitName:'百分数', grade:6, name:'折扣问题', type:'应用题', make:function(d){
+      var p=rand(2,9)*100, z=rand(5,9);
+      if(d>=3) return {q:'一件商品原价 '+p+' 元，先涨价 '+z+'%，再降价 '+z+'%，现价是 ____ 元。', a:Math.round(p*(1+z/100)*(1-z/100)*100)/100};
+      if(d===2) return {q:'一件商品原价 '+p+' 元，打八折后是 ____ 元。', a:p*0.8};
+      return {q:'一件商品原价 200 元，打八折是 ____ 元。', a:'160'};
+    }},
+    { unit:'u67', unitName:'百分数', grade:6, name:'利息问题', type:'应用题', make:function(d){
+      var m=rand(1,9)*1000, r=rand(2,5);
+      if(d>=3) return {q:'存入 '+m+' 元，年利率 '+r+'%，存 2 年到期可得利息 ____ 元（单利）。', a:m*r/100*2};
+      if(d===2) return {q:'存入 1000 元，年利率 2.5%，存 1 年利息是 ____ 元。', a:'25'};
+      return {q:'100 元按年利率 3% 存 1 年，到期利息是 ____ 元。', a:'3'};
+    }},
+    /* ---- 扇形统计图 ---- */
+    { unit:'u68', unitName:'扇形统计图', grade:6, name:'选择合适的统计图', type:'选择', make:function(d){
+      if(d>=3) return {q:'要同时表示六年级各班人数占全年级人数的百分比，选择____统计图最合适。', a:'扇形', options:['条形','折线','扇形']};
+      if(d===2) return {q:'要表示一天中气温的变化情况，选择____统计图最合适。', a:'折线', options:['条形','折线','扇形']};
+      return {q:'要比较各年级参赛人数，选择____统计图最合适。', a:'条形', options:['条形','折线','扇形']};
+    }},
+    { unit:'u68', unitName:'扇形统计图', grade:6, name:'扇形图中的百分比', type:'填空', make:function(d){
+      var n=rand(2,9)*40, p=rand(1,4)*25;
+      if(d>=3) return {q:'六年级有 '+n+' 人，喜欢足球的占 25%，喜欢足球的有 ____ 人；占扇形圆心角的度数是 ____°。', a:(n*0.25)+',90'};
+      if(d===2) return {q:'六年级有 120 人，喜欢足球的占 25%，喜欢足球的有 ____ 人。', a:'30'};
+      return {q:'一个扇形统计图中，扇形圆心角是 90°，占总数的 ____%。', a:'25'};
+    }},
+    { unit:'u68', unitName:'扇形统计图', grade:6, name:'平均数', type:'填空', make:function(d){
+      if(d>=3) return {q:'5 个数的平均数是 12，去掉一个数 20 后，剩下的平均数是 ____。', a:'10'};
+      if(d===2) return {q:'4 个数的平均数是 10，第 5 个数是 16，这 5 个数的平均数是 ____。', a:'11.2'};
+      return {q:'3 个数的平均数是 8，这 3 个数的和是 ____。', a:'24'};
+    }}
   ];
 
   function rand(a,b){ return Math.floor(Math.random()*(b-a+1))+a; }
@@ -64,7 +238,8 @@
   function emptyDb(){
     // 云端模式不预生成演示题：题库以云端 questionBank 文档为唯一权威，避免多设备生成不同随机题导致重复
     return { users:[], classes:[], students:[], parents:[], homework:[], submissions:[],
-             questionBank: (global.CB && CB.enabled) ? [] : buildQuestionBank(), wrongBook:[] };
+             questionBank: (global.CB && CB.enabled) ? [] : buildQuestionBank(), wrongBook:[],
+             units:[], challenges:[], challengeRecords:[] };
   }
 
   function getSession(){ try{ return JSON.parse(localStorage.getItem(SKEY)); }catch(e){ return null; } }
@@ -150,6 +325,10 @@
     db.students = db.students || [];
     db.parents = db.parents || [];
     db.classes = db.classes || [];
+    // v2.28：知识闯关（单元 / 关卡 / 闯关记录）
+    db.units = db.units || [];
+    db.challenges = db.challenges || [];
+    db.challengeRecords = db.challengeRecords || [];
     var have = {};
     db.students.concat(db.parents).forEach(function(x){ if(x && x.id) have[x.id]=1; });
     var changed = false;
@@ -374,13 +553,15 @@
     });
 
     return { users:users, classes:classes, students:students, parents:parents,
-      homework:homework, submissions:submissions, questionBank:questionBank, wrongBook:wrongBook };
+      homework:homework, submissions:submissions, questionBank:questionBank, wrongBook:wrongBook,
+      units:[], challenges:[], challengeRecords:[] };
   }
 
-  function findKP(name){ for(var i=0;i<KP.length;i++) if(KP[i].name===name) return KP[i]; return KP[0]; }
+  function findKP(name){ for(var i=0;i<KP.length;i++) if(KP[i].name===name) return KP[i];
+    for(var j=0;j<KP6U.length;j++) if(KP6U[j].name===name) return KP6U[j]; return KP[0]; }
 
   global.DB = {
-    KEY:KEY, KP:KP,
+    KEY:KEY, KP:KP, UNITS_6U:UNITS_6U, KP6U:KP6U,
     get:get, save:save, reset:reset, seed:seed, emptyDb:emptyDb,
     syncFromCloud:syncFromCloud, pushToCloud:pushToCloud, forcePullFromCloud:forcePullFromCloud, testCloudWrite:testCloudWrite,
     getSession:getSession, setSession:setSession, clearSession:clearSession,

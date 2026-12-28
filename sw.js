@@ -1,7 +1,7 @@
 /* =========================================================
  * sw.js —— Service Worker：让 PWA 可离线使用
  * ========================================================= */
-const CACHE_NAME = 'mathai-v15';
+const CACHE_NAME = 'mathai-v16';
 const ASSETS = [
   './',
   './index.html',
@@ -13,6 +13,7 @@ const ASSETS = [
   './js/import.js',
   './js/cloudSolve.js',
   './js/analysis.js',
+  './js/challenge.js',
   './js/ui.js',
   './js/auth.js',
   './js/teacher.js',

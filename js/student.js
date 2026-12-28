@@ -14,6 +14,7 @@
     if(sub==='home') return home();
     if(sub==='practice') return practice();
     if(sub==='wrong') return wrong();
+    if(sub==='challenge') return challengeHub();
     if(sub==='report') return report();
     return home();
   }
@@ -27,7 +28,9 @@
       stat(r.points,'我的积分'), stat(u.length,'待做作业'),
       stat(r.wrongCount,'错题数'), stat(r.avg==null?'—':r.avg.toFixed(0)+'%','平均正确率')
     ])) +
-    card('🚀 学习中心', '<div class="row">'+btn('课堂/课后练习','#/student/practice')+btn('我的错题本','#/student/wrong')+btn('学习报告','#/student/report')+'</div>') +
+    card('🚀 学习中心', '<div class="row">'+btn('🏆 知识闯关','#/student/challenge')+btn('课堂/课后练习','#/student/practice')+btn('我的错题本','#/student/wrong')+btn('学习报告','#/student/report')+'</div>') +
+    (function(){ var sum=global.Challenge?Challenge.mySummary(DB.get(),App.user.id):{cleared:0,stars:0};
+      return card('🏆 我的闯关', '<div class="row"><span class="muted">已通关 <b>'+sum.cleared+'</b> 关 · 星星 <b>'+sum.stars+'</b> 颗</span><a class="btn btn-sm btn-primary" href="#/student/challenge">去闯关 →</a></div>'); })() +
     card('📝 待完成作业', u.length? u.map(function(h){ return '<div class="list-item"><div style="flex:1"><b>'+UI.esc(h.title)+'</b><div class="muted">'+h.questions.length+'题 · '+UI.fmtDate(h.publishedAt)+'</div></div><a class="btn btn-sm btn-primary" href="#/student/practice?hw='+h.id+'">去完成</a></div>'; }).join('') : '<p class="muted">太棒了，作业都完成啦！</p>');
     return set(html);
   }
@@ -123,6 +126,162 @@
         document.getElementById('vchk-'+w.id).onclick=function(){ var g=AI.gradeQuestion(v,document.getElementById('vans-'+w.id).value); var fb=document.getElementById('vfb-'+w.id); if(g.correct){fb.className='feedback ok';fb.innerHTML='✅ 掌握啦！';} else {fb.className='feedback err';fb.innerHTML='❌ '+UI.esc(g.reason)+' <button class="btn btn-sm" id="vdx-'+w.id+'">📖 详细解析</button>'; var bx=document.getElementById('vdx-'+w.id); if(bx) bx.onclick=function(){ Analysis.modal(v,{errorType:g.errorType,reason:g.reason,type:v.type,kp:v.kp}); };} };
       }; });
     });
+  }
+
+  /* ---------- 知识闯关（v2.28） ---------- */
+  function challengeHub(){
+    var db=DB.get();
+    var m=location.hash.match(/ch=([^&]+)/);
+    if(m){
+      var ch=DB.byId(db.challenges,m[1]);
+      if(ch) return playChallenge(ch);
+    }
+    var u=App.user;
+    var allList=Challenge.visibleChallenges(db,u);
+    var dflt=(location.hash.match(/d=([a-z]+)/)||[])[1]||'all';
+    var list=(dflt==='all')?allList:allList.filter(function(ch){ return ch.difficulty===dflt; });
+    var sum=Challenge.mySummary(db,u.id);
+    var um=(DB.byId(db.users,u.id)||{}).points||0;
+
+    var groups={}, order=[];
+    list.forEach(function(ch){
+      var k=ch.unitId||'other';
+      if(!groups[k]){ groups[k]=[]; order.push(k); }
+      groups[k].push(ch);
+    });
+    var blocks=order.map(function(k){
+      var un=Challenge.unitById(db,k)||{name:'其它',icon:'🎯'};
+      var cards=groups[k].map(function(ch){
+        var rec=Challenge.myRecord(db,u.id,ch.id);
+        var d=Challenge.DIFFS[ch.difficulty]||Challenge.DIFFS.easy;
+        var stars=rec?(rec.bestStars||0):0;
+        var best=rec?(rec.bestScore||0):0;
+        var state=!rec?'未挑战':(stars>=3?'已通关 🏆':(stars>0?'已通过 '+Challenge.starText(stars):'再接再厉'));
+        return '<div class="ch-card">'+
+          '<div class="ch-card-top"><span class="ch-diff" style="background:'+d.color+'">'+d.icon+' '+d.label+'</span><span class="ch-stars">'+Challenge.starText(stars)+'</span></div>'+
+          '<div class="ch-title">'+UI.esc(ch.title||un.name)+'</div>'+
+          '<div class="ch-sub">'+UI.esc(un.name)+' · '+(ch.qCount||8)+' 题'+(ch.timeLimit?(' · '+ch.timeLimit+' 秒'):'')+'</div>'+
+          '<div class="ch-state">'+state+(best?('　最好 '+best+' 分'):'')+'</div>'+
+          '<a class="btn btn-sm '+(stars>=3?'':'btn-primary')+'" href="#/student/challenge?ch='+ch.id+'">'+(rec?'再挑战':'开始闯关')+' →</a>'+
+        '</div>';
+      }).join('');
+      return card((un.icon||'📘')+' '+UI.esc(un.name)+' <span class="muted" style="font-size:12px">'+(un.desc||'')+'</span>',
+        '<div class="ch-grid">'+cards+'</div>');
+    }).join('');
+
+    var curDiff=(location.hash.match(/d=([a-z]+)/)||[])[1]||'all';
+    var diffTabs=Challenge.DIFF_ORDER.map(function(k){
+      var d=Challenge.DIFFS[k];
+      return '<button class="btn btn-sm '+(curDiff===k?'btn-primary':'')+'" data-dif="'+k+'">'+d.icon+' '+d.label+'</button>';
+    }).join('')+'<button class="btn btn-sm '+(curDiff==='all'?'btn-primary':'')+'" data-dif="all">全部</button>';
+    var head=card('🏆 知识闯关',
+      '<div class="ch-hero">'+grid4([stat(sum.cleared,'已通关'),stat(sum.stars,'获得星星'),stat(um,'我的积分'),stat(sum.attempts,'挑战次数')])+'</div>'+
+      '<div class="row wrap" style="margin-top:8px">'+diffTabs+'</div>'+
+      '<p class="muted">自己挑难度闯关吧！答对一题 <b>+2 积分</b>，通关另有奖励 🌟</p>');
+
+    if(!list.length){
+      var none=allList.length? '<p class="muted">这个难度暂时还没有关卡，换个难度看看～</p>' : '<p class="muted">老师还没有发布闯关关卡，请耐心等待～ 也可以先去做「AI 随堂小测」练手！</p>';
+      var back=allList.length? '<div class="row"><a class="btn btn-primary" href="#/student/challenge">看全部难度</a></div>' : '<div class="row"><a class="btn btn-primary" href="#/student/practice?quiz=1">去小测</a></div>';
+      return set(head+card(allList.length?'这个难度还没有关卡':'还没有闯关任务', none+back));
+    }
+    set(head+blocks);
+    document.querySelectorAll('[data-dif]').forEach(function(b){
+      b.onclick=function(){ App.go('#/student/challenge?d='+b.getAttribute('data-dif')); };
+    });
+    return document.getElementById('view').innerHTML;
+  }
+
+  function playChallenge(ch){
+    var db=DB.get();
+    var qs=Challenge.buildQuestions(ch,db);
+    if(!qs.length) return set(card('这个关卡暂时没有题目','<a class="btn" href="#/student/challenge">← 返回地图</a>'));
+    var answers=qs.map(function(){ return {value:'',correct:null,errorType:null,reason:null}; });
+    var idx=0, right=0, combo=0, maxCombo=0;
+    var d=Challenge.DIFFS[ch.difficulty]||Challenge.DIFFS.easy;
+
+    function draw(){
+      var q=qs[idx], a=answers[idx];
+      var body=
+        '<div class="ch-progress"><div class="ch-bar"><i style="width:'+Math.round(idx/qs.length*100)+'%"></i></div><span class="ch-pos">第 '+(idx+1)+' / '+qs.length+' 题</span></div>'+
+        '<div class="ch-banner ch-'+ch.difficulty+'">'+d.icon+' '+UI.esc(ch.title||ch.unitName)+' <span class="ch-combo">'+(combo>1?('🔥 连击 '+combo):'')+'</span></div>'+
+        '<div class="q ch-q"><div class="q-meta"><span class="tag">'+UI.esc(q.kp)+'</span><span class="tag">'+UI.esc(q.type)+'</span></div>'+
+        '<div class="ch-stem">'+UI.esc(q.stem)+'</div>'+
+        (q.options&&q.options.length ? '<div class="ch-opts">'+q.options.map(function(o,j){return '<button type="button" class="ch-opt" data-opt="'+j+'">'+UI.esc(o)+'</button>';}).join('')+'</div>' : '')+
+        '<div style="margin-top:12px">我的答案：<input id="ch-ans" value="'+UI.esc(a.value)+'" placeholder="输入答案" autocomplete="off"></div>'+
+        '<div id="ch-fb"></div>'+
+        '<div class="row end" style="margin-top:14px"><button class="btn btn-primary" id="ch-next">'+(idx<qs.length-1?'下一题 →':'完成闯关 🏁')+'</button></div>';
+      set(card('第 '+(idx+1)+' 题 · '+d.label, body), bind);
+    }
+    function bind(){
+      var inp=document.getElementById('ch-ans');
+      if(inp){ inp.focus(); inp.onkeydown=function(e){ if(e.key==='Enter'){ e.preventDefault(); next(); } }; }
+      document.querySelectorAll('[data-opt]').forEach(function(b){
+        b.onclick=function(){
+          var j=+b.getAttribute('data-opt');
+          if(inp) inp.value=qs[idx].options[j];
+          check(true);
+        };
+      });
+      var nx=document.getElementById('ch-next'); if(nx) nx.onclick=next;
+    }
+    function check(fromOpt){
+      var q=qs[idx], a=answers[idx], inp=document.getElementById('ch-ans');
+      var val=((inp&&inp.value)||'').trim();
+      if(!val) return false;
+      var g=AI.gradeQuestion(q,val);
+      a.value=val; a.errorType=g.errorType; a.reason=g.reason;
+      var fb=document.getElementById('ch-fb');
+      if(g.correct){
+        a.correct=true; right++; combo++; if(combo>maxCombo) maxCombo=combo;
+        fb.className='feedback ok';
+        fb.innerHTML='✅ 答对啦！+2 积分'+(combo>1?('　🔥 连击 '+combo+'！'):'');
+        setTimeout(function(){ next(true); }, fromOpt?520:760);
+        return true;
+      }
+      a.correct=false; combo=0;
+      fb.className='feedback err';
+      fb.innerHTML='❌ '+UI.esc(g.errorType)+'：'+UI.esc(g.reason)+' <button class="btn btn-sm" id="ch-hint">💡 看解析</button>';
+      var h=document.getElementById('ch-hint');
+      if(h) h.onclick=function(){ if(global.Analysis) Analysis.modal(q,{errorType:g.errorType,reason:g.reason,type:q.type,kp:q.kp}); };
+      return false;
+    }
+    function next(skipCheck){
+      if(!skipCheck){
+        if(answers[idx].correct) { /* 已答对 */ }
+        else { check(false); return; }   // 答错允许重答，不自动跳题
+      }
+      if(idx<qs.length-1){ idx++; draw(); } else finish();
+    }
+    async function finish(){
+      var results=qs.map(function(q,i){
+        return {qid:q.id, value:answers[i].value, correct:!!answers[i].correct,
+                errorType:answers[i].errorType, reason:answers[i].reason};
+      });
+      var res=Challenge.settle(db,ch,results);
+      results.forEach(function(r,i){
+        if(!r.correct && r.value){
+          var q=qs[i];
+          db.wrongBook.push({id:DB.uid('w'), studentId:App.user.id, qid:q.id, hwId:'ch:'+ch.id,
+            type:'闯关', errorType:r.errorType||'概念错误', reason:r.reason||'闯关未通过',
+            times:1, lastAt:Date.now(), variants:[],
+            analysis:(global.Analysis?Analysis.build({errorType:r.errorType,reason:r.reason,type:q.type,kp:q.kp},q):null)});
+        }
+      });
+      var sync=await DB.save(db);
+      var body='<div class="ch-result">'+
+        '<div class="ch-stars-big">'+Challenge.starText(res.stars)+'</div>'+
+        '<div class="ch-score">答对 '+res.right+' / '+res.total+' 题　正确率 '+Math.round(res.rate*100)+'%</div>'+
+        '<div class="ch-gain">🎁 获得 <b>'+res.gain+'</b> 积分（答对 '+res.right+'×'+res.perRight+' ＋ 通关奖励 '+res.bonus+'）</div>'+
+        '<div class="ch-praise">'+Challenge.praise(res.stars)+'</div>'+
+        (res.total-res.right?'<div class="muted" style="margin-top:8px">错题已自动记入「我的错题本」，记得回去复习哦～</div>':'')+
+        '</div>';
+      UI.modal({title:'🏁 闯关结算', body:body, actions:[
+        {label:'返回地图',cls:'',onClick:function(c){ c(); App.go('#/student/challenge'); }}
+      ]});
+      if(sync&&sync.ok) UI.toast('闯关记录已同步，+'+res.gain+' 积分',3200);
+      else UI.toast('⚠️ 记录已保存在本机，云端同步失败，请点顶部 🔄 同步重试',6000);
+    }
+    draw();
   }
 
   /* ---------- 学习报告 ---------- */

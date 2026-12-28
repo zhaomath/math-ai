@@ -39,6 +39,7 @@
       case 'class': return classMgmt();
       case 'grade': return grading();
       case 'bank': return bank();
+      case 'challenge': return challengeAdmin();
       case 'analytics': return analytics();
       default: return home();
     }
@@ -352,6 +353,10 @@
           '<div>'+(q.img?'<img class="imp-thumb" src="'+q.img+'" alt="题目图片">':'')+UI.esc(q.stem)+
           (q.options?'<div class="muted">'+q.options.map(function(o,i){return 'ABCD'[i]+'. '+UI.esc(o);}).join('　')+'</div>':'')+
           ' = <b>'+UI.esc(q.answer)+'</b></div></div>'+
+          '<div class="row wrap" style="margin-top:6px"><span class="muted" style="font-size:11px">闯关标签</span>'+
+          '<select class="bk-unit" data-qid="'+q.id+'" title="所属单元"><option value="">未分单元</option>'+chUnitOptions(DB.get(),q.unit)+'</select>'+
+          '<select class="bk-diff" data-qid="'+q.id+'" title="难度"><option value="">难度未设</option>'+
+          (global.Challenge?Challenge.DIFF_ORDER.map(function(k){return '<option value="'+k+'"'+(q.difficulty===k?' selected':'')+'>'+Challenge.DIFFS[k].label+'</option>';}).join(''):'')+'</select></div></div>'+
           '<button class="btn btn-sm" data-pick="'+q.id+'">'+(bankSel.indexOf(q.id)>-1?'已选':'选入')+'</button> <button class="btn btn-sm btn-danger" data-delq="'+q.id+'">删</button></div>';
       }).join('')||'<p class="muted">暂无题目，可用上方按钮上传或录入</p>')+'</div>';
   }
@@ -379,6 +384,179 @@
       var db=DB.get(); db.questionBank=db.questionBank.filter(function(q){return q.id!==x.getAttribute('data-delq');});
       DB.save(db); App.render();
     }; });
+    // 闯关标签（单元 / 难度）保存
+    document.querySelectorAll('[data-qid]').forEach(function(sel){
+      sel.onchange=function(){
+        var db=DB.get(); var q=DB.byId(db.questionBank,sel.getAttribute('data-qid')); if(!q) return;
+        if(sel.className.indexOf('bk-unit')>-1) q.unit=sel.value; else q.difficulty=sel.value;
+        q.updatedAt=Date.now(); DB.save(db); UI.toast('已保存闯关标签');
+      };
+    });
+  }
+
+  /* ---------- 知识闯关管理（v2.28） ---------- */
+  function chUnits(db){ return global.Challenge?Challenge.allUnits(db):[]; }
+  function chUnitOptions(db, cur){
+    return chUnits(db).map(function(u){
+      return '<option value="'+u.id+'"'+(cur===u.id?' selected':'')+'>'+(u.icon||'📘')+' '+UI.esc(u.name)+'</option>';
+    }).join('');
+  }
+
+  function challengeAdmin(){
+    var db=DB.get();
+    var bank=db.questionBank||[], chs=db.challenges||[];
+    var unitCards=chUnits(db).map(function(un){
+      var kps=global.Challenge?Challenge.kpsOf(un.id).length:0;
+      var qn=bank.filter(function(q){return q.unit===un.id;}).length;
+      var cn=chs.filter(function(c){return c.unitId===un.id && c.status==='published';}).length;
+      return '<div class="ch-unit">'+
+        '<div class="ch-unit-head">'+(un.icon||'📘')+' '+UI.esc(un.name)+'</div>'+
+        '<div class="ch-unit-sub">'+UI.esc(un.desc||'')+'</div>'+
+        '<div class="ch-unit-stats"><span>'+kps+' 知识点</span><span>'+qn+' 道题</span><span>'+cn+' 个关卡</span></div>'+
+        '<div class="row" style="margin-top:8px"><button class="btn btn-sm btn-primary" data-newch="'+un.id+'">＋ 建关卡</button></div>'+
+      '</div>';
+    }).join('');
+
+    var chRows=chs.slice().reverse().map(function(ch){
+      var st=global.Challenge?Challenge.challengeStats(db,ch):{done:0,full3:0};
+      var d=(global.Challenge&&Challenge.DIFFS[ch.difficulty])||{icon:'🌱',label:'简单',color:'#34a853'};
+      var scope=(ch.classIds&&ch.classIds.length)?(ch.classIds.length+' 个班级'):((ch.studentIds&&ch.studentIds.length)?(ch.studentIds.length+' 名学生'):'全部学生');
+      return '<div class="list-item"><div style="flex:1">'+
+        '<b>'+UI.esc(ch.title||(ch.unitName||'闯关'))+'</b> <span class="ch-diff" style="background:'+d.color+'">'+d.icon+' '+d.label+'</span>'+
+        '<div class="muted">'+(ch.unitName||'')+' · '+(ch.qCount||8)+' 题'+(ch.timeLimit?(' · 限时 '+ch.timeLimit+' 秒'):'')+' · 推送：'+scope+'</div>'+
+        '<div class="muted">已挑战 '+st.done+' 人 · 三星通关 '+st.full3+' 人 · '+(ch.status==='published'?'已发布':'草稿')+'</div>'+
+        '</div>'+
+        '<button class="btn btn-sm" data-edch="'+ch.id+'">编辑</button> '+
+        '<button class="btn btn-sm '+(ch.status==='published'?'':'btn-primary')+'" data-togch="'+ch.id+'">'+(ch.status==='published'?'停用':'发布')+'</button> '+
+        '<button class="btn btn-sm btn-danger" data-delch="'+ch.id+'">删</button></div>';
+    }).join('');
+
+    var html=card('🏆 知识闯关管理',
+      '<div class="row wrap"><button class="btn btn-primary" id="ca-new">＋ 新建关卡</button><button class="btn" id="ca-unit">＋ 新增自定义单元</button><button class="btn" id="ca-seed">⚡ 一键铺示例关卡</button></div>'+
+      '<div class="muted imp-tip">已内置苏教版六年级上册 8 个单元（长方体和正方体 / 分数乘法 / 分数除法 / 解决问题的策略 / 认识多位数 / 分数四则混合运算 / 百分数 / 扇形统计图）。每个单元可按「简单 / 困难 / 挑战」建关卡并推送：全部学生、指定班级或指定学生。题目优先取自教师知识库（需在题库中打上单元标签），不足时按知识点自动生成。</div>')+
+      card('📘 单元','<div class="ch-units">'+unitCards+'</div>')+
+      card('关卡列表（'+chs.length+'）', chRows||'<p class="muted">还没有关卡，点「新建关卡」开始布置。</p>');
+    return set(html, afterChallengeAdmin);
+  }
+
+  function afterChallengeAdmin(){
+    var bind=function(id,fn){ var e=document.getElementById(id); if(e) e.onclick=fn; };
+    bind('ca-new',function(){ challengeEditor(null); });
+    bind('ca-seed',function(){
+      if(!confirm('将为八年级上册 8 个单元各生成「简单 / 困难 / 挑战」三个关卡（面向全部学生），继续？')) return;
+      var db=DB.get(); db.challenges=db.challenges||[];
+      var made=0;
+      chUnits(db).forEach(function(un){
+        Challenge.DIFF_ORDER.forEach(function(dk){
+          var dup=db.challenges.some(function(c){ return c.unitId===un.id && c.difficulty===dk; });
+          if(dup) return;
+          var c=Challenge.blankChallenge(un.id,un.name);
+          c.title=un.name+' · '+(Challenge.DIFFS[dk].label)+'关';
+          c.difficulty=dk; c.qCount=(dk==='easy'?6:(dk==='hard'?8:10));
+          c.status='published'; c.createdAt=Date.now(); c.updatedAt=Date.now();
+          c.kps=Challenge.kpsOf(un.id).map(function(k){return k.name;});
+          db.challenges.push(c); made++;
+        });
+      });
+      DB.save(db); App.render();
+      UI.toast(made?('已生成 '+made+' 个示例关卡'):'示例关卡已存在，未重复生成');
+    });
+    bind('ca-unit',function(){
+      UI.modal({title:'新增自定义单元', body:'<div class="imp-field">单元名称<input id="cu-name" placeholder="如：数学广角"></div><div class="imp-field">图标<input id="cu-icon" value="📘" maxlength="4"></div>',
+        actions:[{label:'取消',cls:''},{label:'保存',cls:'btn-primary',onClick:function(c){
+          var n=(document.getElementById('cu-name').value||'').trim(); if(!n){ UI.toast('请输入单元名称'); return; }
+          var db=DB.get(); db.units=db.units||[];
+          db.units.push({id:DB.uid('u'),name:n,icon:(document.getElementById('cu-icon').value||'📘').trim(),desc:'教师自建单元'});
+          DB.save(db); c(); App.render(); UI.toast('单元已添加');
+        }}]});
+    });
+    document.querySelectorAll('[data-newch]').forEach(function(b){ b.onclick=function(){ challengeEditor(null, b.getAttribute('data-newch')); }; });
+    document.querySelectorAll('[data-edch]').forEach(function(b){ b.onclick=function(){ challengeEditor(DB.byId(DB.get().challenges,b.getAttribute('data-edch'))); }; });
+    document.querySelectorAll('[data-togch]').forEach(function(b){ b.onclick=function(){
+      var db=DB.get(); var ch=DB.byId(db.challenges,b.getAttribute('data-togch')); if(!ch) return;
+      ch.status=(ch.status==='published')?'draft':'published'; ch.updatedAt=Date.now();
+      DB.save(db); App.render(); UI.toast(ch.status==='published'?'已发布给推送范围内的学生':'已停用');
+    }; });
+    document.querySelectorAll('[data-delch]').forEach(function(b){ b.onclick=function(){
+      if(!confirm('确定删除这个关卡？学生的闯关记录会保留。')) return;
+      var db=DB.get(); var id=b.getAttribute('data-delch');
+      db.challenges=db.challenges.filter(function(c){return c.id!==id;});
+      DB.save(db); App.render(); UI.toast('已删除');
+    }; });
+  }
+
+  function challengeEditor(ch, presetUnit){
+    if(!global.Challenge){ UI.toast('闯关引擎未加载'); return; }
+    var db=DB.get();
+    var units=chUnits(db);
+    if(!units.length){ UI.toast('请先添加单元'); return; }
+    var c = ch ? JSON.parse(JSON.stringify(ch)) : Challenge.blankChallenge(presetUnit||units[0].id, (Challenge.unitById(db,presetUnit||units[0].id)||{}).name);
+    if(!c.title){ var u0=Challenge.unitById(db,c.unitId); c.title=(u0?u0.name:'数学')+' · '+(Challenge.DIFFS[c.difficulty]||Challenge.DIFFS.easy).label+'关'; }
+    var diffOpts=Challenge.DIFF_ORDER.map(function(k){ var d=Challenge.DIFFS[k]; return '<option value="'+k+'"'+(c.difficulty===k?' selected':'')+'>'+d.icon+' '+d.label+'</option>'; }).join('');
+    var cls=(db.classes||[]).map(function(x){ return '<label class="ce-chk"><input type="checkbox" class="ce-cls" value="'+x.id+'"'+(c.classIds.indexOf(x.id)>-1?' checked':'')+'> '+UI.esc(x.name)+'（'+(x.studentIds||[]).length+'人）</label>'; }).join('')||'<div class="muted">暂无班级</div>';
+    var stus=(db.students||[]).map(function(x){ return '<label class="ce-chk"><input type="checkbox" class="ce-stu" value="'+x.id+'"'+(c.studentIds.indexOf(x.id)>-1?' checked':'')+'> '+UI.esc(x.name)+'</label>'; }).join('')||'<div class="muted">暂无学生</div>';
+    var bankBox='<div class="muted">该单元在「教师知识库」中还没有打了单元标签的题目。可先到题库页给题目打标签，或直接用自动生成。</div>';
+
+    var body=
+      '<div class="imp-field">单元<select id="ce-unit">'+chUnitOptions(db,c.unitId)+'</select></div>'+
+      '<div class="imp-field">关卡标题<input id="ce-title" value="'+UI.esc(c.title||'')+'" placeholder="如：分数乘法 · 挑战赛"></div>'+
+      '<div class="row wrap">'+
+        '<div class="imp-field" style="flex:1">难度<select id="ce-diff">'+diffOpts+'</select></div>'+
+        '<div class="imp-field" style="flex:1">题量<input id="ce-count" type="number" min="3" max="20" value="'+(c.qCount||8)+'"></div>'+
+        '<div class="imp-field" style="flex:1">限时(秒，0=不限)<input id="ce-time" type="number" min="0" max="1800" value="'+(c.timeLimit||0)+'"></div>'+
+      '</div>'+
+      '<div class="imp-field">题目来源<select id="ce-src">'+
+        '<option value="auto">按知识点自动生成（推荐）</option>'+
+        '<option value="bank">从我的题库选题（按所选单元）</option></select></div>'+
+      '<div id="ce-bank" style="display:none">'+bankBox+'</div>'+
+      '<div class="imp-field">推送范围</div>'+
+      '<label class="ce-chk"><input type="checkbox" id="ce-all"'+((!c.classIds.length&&!c.studentIds.length)?' checked':'')+'> 面向全部学生</label>'+
+      '<div class="ce-scope">'+cls+'</div>'+
+      '<div class="ce-scope">'+stus+'</div>';
+
+    UI.modal({title:(ch?'编辑关卡':'新建关卡'), body:body, actions:[
+      {label:'取消',cls:''},
+      {label:'保存并发布',cls:'btn-primary',onClick:function(cb){
+        var u=(document.getElementById('ce-unit')||{}).value||c.unitId;
+        var un=Challenge.unitById(db,u);
+        c.unitId=u; c.unitName=un?un.name:(c.unitName||'');
+        c.title=(document.getElementById('ce-title').value||'').trim()||(un?un.name:'数学闯关');
+        c.difficulty=(document.getElementById('ce-diff')||{}).value||'easy';
+        c.qCount=Math.max(3,Math.min(20,parseInt((document.getElementById('ce-count')||{}).value,10)||8));
+        c.timeLimit=Math.max(0,parseInt((document.getElementById('ce-time')||{}).value,10)||0);
+        var all=(document.getElementById('ce-all')||{}).checked;
+        var clsIds=[]; document.querySelectorAll('.ce-cls').forEach(function(x){ if(x.checked) clsIds.push(x.value); });
+        var stuIds=[]; document.querySelectorAll('.ce-stu').forEach(function(x){ if(x.checked) stuIds.push(x.value); });
+        c.classIds=all?[]:clsIds; c.studentIds=all?[]:stuIds;
+        var qIds=[]; document.querySelectorAll('.ce-q').forEach(function(x){ if(x.checked) qIds.push(x.value); });
+        c.questionIds=qIds;
+        c.kps=Challenge.kpsOf(c.unitId).map(function(k){return k.name;});
+        c.status='published'; c.updatedAt=Date.now();
+        var db2=DB.get(); db2.challenges=db2.challenges||[];
+        if(ch){
+          for(var i=0;i<db2.challenges.length;i++) if(db2.challenges[i].id===c.id){ db2.challenges[i]=c; break; }
+        } else {
+          c.id=DB.uid('ch'); c.createdAt=Date.now(); db2.challenges.push(c);
+        }
+        DB.save(db2); cb(); App.render();
+        UI.toast('关卡已发布：'+c.title);
+      }}
+    ]});
+    // 题目来源切换 + 按单元刷新可选题
+    function refreshBank(){
+      var u=(document.getElementById('ce-unit')||{}).value||c.unitId;
+      var list=(db.questionBank||[]).filter(function(q){ return q.unit===u; });
+      var box=document.getElementById('ce-bank'); if(!box) return;
+      if(!list.length){ box.innerHTML='<div class="muted">该单元在「教师知识库」中还没有打了单元标签的题目。可先到题库页给题目打标签，或直接使用自动生成。</div>'; return; }
+      box.innerHTML='<div class="muted">勾选要用的题目（不勾选则按知识点自动生成）</div>'+list.map(function(q){
+        return '<label class="ce-chk"><input type="checkbox" class="ce-q" value="'+q.id+'"'+(c.questionIds.indexOf(q.id)>-1?' checked':'')+'> '+
+          UI.esc((q.stem||'').slice(0,42))+' <span class="muted">('+UI.esc(q.kp||'')+')</span></label>';
+      }).join('');
+    }
+    var su=document.getElementById('ce-src');
+    if(su) su.onchange=function(){ var b=document.getElementById('ce-bank'); if(b) b.style.display=(su.value==='bank')?'block':'none'; if(su.value==='bank') refreshBank(); };
+    var un=document.getElementById('ce-unit');
+    if(un) un.onchange=refreshBank;
   }
 
   /* ---------- 统一核对入库弹窗（所有上传方式共用） ---------- */

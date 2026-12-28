@@ -18,11 +18,13 @@
       {r:'class',label:'班级管理',icon:'👥'},
       {r:'grade',label:'AI批改',icon:'✅'},
       {r:'bank',label:'题库',icon:'📚'},
+      {r:'challenge',label:'闯关',icon:'🏆'},
       {r:'analytics',label:'学情分析',icon:'📈'}
     ],
     student: [
       {r:'home',label:'首页',icon:'🏠'},
       {r:'practice',label:'练习',icon:'✏️'},
+      {r:'challenge',label:'闯关',icon:'🏆'},
       {r:'wrong',label:'错题本',icon:'📒'},
       {r:'report',label:'报告',icon:'📊'}
     ],

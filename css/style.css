@@ -219,3 +219,48 @@ th{ color:var(--muted); font-weight:600; font-size:13px; }
   .imp-row .row.wrap>*{ margin-bottom:6px; }
   .imp-thumb{ max-height:110px; }
 }
+
+/* ============ 知识闯关（v2.28） ============ */
+.ch-hero{ background:linear-gradient(135deg,#eaf3ff,#fff); border-radius:var(--radius); padding:12px; }
+.ch-units{ display:grid; grid-template-columns:repeat(auto-fill,minmax(158px,1fr)); gap:10px; }
+.ch-unit{ border:2px solid var(--line); border-radius:var(--radius); padding:10px 12px; background:#fff; }
+.ch-unit-head{ font-weight:700; font-size:15px; }
+.ch-unit-sub{ font-size:11px; color:var(--muted); margin-top:2px; }
+.ch-unit-stats{ display:flex; gap:8px; flex-wrap:wrap; margin-top:6px; font-size:11px; color:#5b7aa8; }
+.ch-grid{ display:grid; grid-template-columns:repeat(auto-fill,minmax(158px,1fr)); gap:10px; }
+.ch-card{ border:2px solid #dbe7fb; border-radius:16px; padding:12px;
+  background:linear-gradient(180deg,#fff,#f8fbff); box-shadow:0 2px 8px rgba(31,86,160,.07); }
+.ch-card-top{ display:flex; justify-content:space-between; align-items:center; }
+.ch-diff{ color:#fff; font-size:11px; padding:2px 9px; border-radius:999px; white-space:nowrap; }
+.ch-stars{ font-size:14px; letter-spacing:1px; }
+.ch-title{ font-weight:700; margin-top:6px; font-size:15px; }
+.ch-sub{ font-size:11px; color:#6b87ab; margin-top:2px; }
+.ch-state{ font-size:12px; color:#3f8f5f; margin:6px 0; }
+.ch-progress{ display:flex; align-items:center; gap:8px; margin-bottom:10px; }
+.ch-bar{ flex:1; height:10px; background:#e8f0fb; border-radius:999px; overflow:hidden; }
+.ch-bar i{ display:block; height:100%; background:linear-gradient(90deg,#5aa9ff,#7bd0a8); transition:width .3s; }
+.ch-pos{ font-size:12px; color:#6b87ab; white-space:nowrap; }
+.ch-banner{ border-radius:12px; padding:10px 12px; font-weight:700; margin-bottom:10px; }
+.ch-easy{ background:#e6f6ea; color:#256d33; }
+.ch-hard{ background:#fff3e2; color:#a35b00; }
+.ch-challenge{ background:#ffe9ec; color:#b32036; }
+.ch-combo{ font-size:12px; margin-left:6px; }
+.ch-q .ch-stem{ font-size:17px; line-height:1.75; font-weight:600; margin:6px 0 2px; }
+.ch-opts{ display:grid; grid-template-columns:repeat(auto-fill,minmax(118px,1fr)); gap:8px; margin-top:10px; }
+.ch-opt{ padding:11px 8px; border:2px solid #dbe7fb; border-radius:12px; background:#fff;
+  font-size:15px; text-align:center; color:var(--text); }
+.ch-opt:active{ background:#eaf3ff; border-color:#9cc3f5; }
+.ch-result{ text-align:center; }
+.ch-stars-big{ font-size:34px; letter-spacing:4px; }
+.ch-score{ font-size:15px; margin-top:6px; }
+.ch-gain{ margin-top:6px; font-size:15px; color:#c76a00; }
+.ch-praise{ margin-top:8px; font-size:14px; color:#3f8f5f; }
+.ce-chk{ display:block; padding:5px 0; font-size:14px; }
+.ce-scope{ max-height:132px; overflow:auto; border:1px solid var(--line);
+  border-radius:10px; padding:6px 10px; margin-bottom:8px; background:#fbfcff; }
+.bk-unit,.bk-diff{ font-size:12px; padding:5px 7px; border:1px solid var(--line);
+  border-radius:8px; width:auto; max-width:170px; }
+@media (max-width:420px){
+  .ch-grid,.ch-units{ grid-template-columns:1fr 1fr; }
+  .ch-q .ch-stem{ font-size:16px; }
+}
