@@ -39,7 +39,9 @@
  */
 'use strict';
 
-const tcb = require('@cloudbase/node-sdk');
+// 云端运行时有 @cloudbase/node-sdk；本地沙箱测试时允许缺失（解析逻辑与 SDK 无关）
+let tcb = null;
+try { tcb = require('@cloudbase/node-sdk'); } catch (e) { tcb = null; }
 const http = require('http');
 const https = require('https');
 const { URL } = require('url');
@@ -185,13 +187,60 @@ function detectTypeAndKP(stem, options, answer) {
   return { type: type, kp: kp };
 }
 
-function parseQuestionsFromText(text, grade) {
-  const lines = String(text || '').split('\n').map(l => l.trim()).filter(Boolean);
+/* ---------- 网页题目解析：大题分段 + 题号切块 + 答案区块关联 ---------- */
+const CN_SECTION = '一二三四五六七八九十';
+// 大题号行，如「一 计算下面各题」「二、选择正确答案」「三､你能用…」
+// 网页正文里「一」与大题文字之间的分隔符可能是窄空格/全角符号/半角片假名等怪字符，
+// 因此这里允许「中文数字 + 任意非汉字分隔符」，再由 isSectionTitle 判定是否真的是大题标题。
+const SEC_RE = new RegExp('^([' + CN_SECTION + '])([\\s\\u202F\\u2009\\u3000\\u00A0]{1,3})(.+)$');
+
+/* 是否大题标题行：内容短、且不是问句（避免把「三角形有多少条边」误判为大题） */
+function isSectionTitle(line) {
+  const m = String(line || '').match(SEC_RE);
+  if (!m) return null;
+  const rest = String(m[3] || '').trim();
+  if (!rest || rest.length > 40) return null;
+  if (/[?？]$/.test(rest)) return null;
+  return { key: m[1], title: rest };
+}
+// 大题指令行（只是题目要求，不是题目本身）
+const SKIP_INSTR = /^(计算下面各题|直接写出得数|脱式计算|用竖式计算|竖式计算|选择正确答案|在[□\s]*(里|中)?填|你能用下面|解决问题|应用题|看图|判断对错|填一填|算一算|解一解|列式计算|先计算|估一估|圈一圈|连一连|数一数|写出|操作题|操作)/;
+
+/* 答案串 → 答案数组（支持 ; ； , ， 、 空格分隔） */
+function splitAnswerItems(s) {
+  if (!s) return [];
+  let t = String(s).replace(/^\s*(?:参考)?答案\s*[:：]?\s*/g, '');
+  t = t.replace(/^(分析|解)\s*[:：]/, '');
+  return t.split(/[;；,，、\/]+|\s{2,}/).map(x => x.trim()).filter(Boolean);
+}
+
+/* 一行多个算式时拆成多小题：只取「算式 + 等号」的片段，结果值不并入题干
+ * （网页常丢失运算符号，题干留给老师核对修正，答案由答案区按顺序关联） */
+function splitInlineEquations(line) {
+  const parts = String(line).match(/[^=\s]{1,14}=/g);
+  return parts && parts.length >= 2 ? parts : null;
+}
+
+/* 解析一个大题段内的题目 */
+function parseSectionQuestions(lines, grade) {
   const numRe = /^(?:第\s*(\d{1,3})\s*题[.、．)）:：]?\s*|(\d{1,3})\s*[.、．)）:：]\s*)(.*)$/;
   const blocks = [];
   let cur = null;
   for (let i = 0; i < lines.length; i++) {
     const line = lines[i];
+    if (SKIP_INSTR.test(line) && !/[?？]/.test(line)) {
+      if (cur) { blocks.push(cur); cur = null; }
+      continue;
+    }
+    // 大题边界：题目不跨大题，遇到大题号行结束当前块（避免题干串入下一大题标题）
+    const sec = line.match(SEC_RE);
+    if (sec) {
+      if (cur) { blocks.push(cur); cur = null; }
+      const rest = String(sec[3] || '').trim();
+      if (rest && rest.length <= 40 && !/[?？]$/.test(rest)) continue;   // 大题标题，跳过
+      if (rest && rest.length <= 60) blocks.push({ no: 0, lines: [rest] }); // 问句型大题作为一道开放题
+      continue;
+    }
     const m = line.match(numRe);
     if (m) {
       const no = parseInt(m[1] || m[2], 10);
@@ -201,13 +250,20 @@ function parseQuestionsFromText(text, grade) {
         continue;
       }
     }
-    if (cur) cur.lines.push(line);
+    if (cur) { cur.lines.push(line); continue; }
+    // 无题号：先尝试拆行内多算式，否则整段作为一道（应用题/题干段）
+    const inline = splitInlineEquations(line);
+    if (inline) {
+      inline.forEach(x => blocks.push({ no: 0, lines: [x] }));
+    } else if (line.length >= 8) {
+      blocks.push({ no: 0, lines: [line] });
+    }
   }
   if (cur) blocks.push(cur);
+
   const out = [];
   for (let i = 0; i < blocks.length && out.length < 30; i++) {
     const b = blocks[i];
-    const joined = b.lines.join(' ');
     const stemLines = [], optLines = [];
     let answer = '';
     for (let j = 0; j < b.lines.length; j++) {
@@ -216,6 +272,11 @@ function parseQuestionsFromText(text, grade) {
       if (am) { answer = am[1].trim(); continue; }
       const optMatches = Array.from(l.matchAll(/(?:^|\s)([A-D])\s*[.、．)）]\s*/g));
       if (optMatches.length) {
+        // 题干与选项在同一行时，保留第一个选项之前的题干
+        if (!stemLines.length) {
+          const head = l.slice(0, optMatches[0].index).replace(/[.、．)）]\s*$/, '').trim();
+          if (head.length >= 4) stemLines.push(head);
+        }
         for (let k = 0; k < optMatches.length; k++) {
           const start = optMatches[k].index + optMatches[k][0].length;
           const end = (k + 1 < optMatches.length) ? optMatches[k + 1].index : l.length;
@@ -244,6 +305,122 @@ function parseQuestionsFromText(text, grade) {
   return out;
 }
 
+/* 把某大题的参考答案按顺序分配给该大题下的题目 */
+function assignAnswers(questions, ansItems) {
+  if (!questions.length || !ansItems || !ansItems.length) return;
+  let items = ansItems.slice();
+  // 答案项数少于题目数：尝试把明显粘连的长数字项按平均长度拆开
+  if (items.length < questions.length && items.length) {
+    const sorted = items.slice().sort((a, b) => a.length - b.length);
+    const base = sorted[0].length || 3;
+    const idx = items.findIndex(x => /^\d+$/.test(x) && x.length > base * 1.5);
+    if (idx >= 0) {
+      const big = items[idx];
+      const segs = Math.floor(big.length / base);
+      if (segs >= 2) {
+        // 前面的段按 base 等分，最后一段取剩余全部（末位答案常比前面多一位）
+        const parts = [];
+        for (let i = 0; i < segs - 1; i++) parts.push(big.slice(i * base, (i + 1) * base));
+        parts.push(big.slice((segs - 1) * base));
+        items = items.slice(0, idx).concat(parts, items.slice(idx + 1));
+      }
+    }
+  }
+  for (let i = 0; i < questions.length && i < items.length; i++) {
+    if (!questions[i].answer) questions[i].answer = String(items[i]).slice(0, 160);
+  }
+}
+
+function parseQuestionsFromText(text, grade, pageTitle) {
+  // 归一化各类空格（网页正文常用窄空格/全角空格作分隔）
+  const norm = String(text || '')
+    .replace(/[\u202F\u2009\u00A0\u3000\uFEFF]/g, ' ')
+    .replace(/\r/g, '');
+  const lines = norm.split('\n').map(l => l.trim())
+    // 行首的「中文数字 + 怪分隔符」统一成「中文数字 + 空格」，便于识别大题
+    .map(l => l.replace(new RegExp('^([' + CN_SECTION + '])([^\\u4e00-\\u9fa5])'), '$1 '))
+    .filter(Boolean);
+
+  // 1) 切分「参考答案」区
+  let ansIdx = -1;
+  for (let i = 0; i < lines.length; i++) {
+    if (/^(参考)?答案(与解析)?\s*[:：]?\s*$/.test(lines[i]) || /^参考答案/.test(lines[i])) { ansIdx = i; break; }
+  }
+  const bodyLines = ansIdx >= 0 ? lines.slice(0, ansIdx) : lines;
+  const ansLines = ansIdx >= 0 ? lines.slice(ansIdx + 1) : [];
+
+  // 2) 答案按大题号分组
+  const ansGroups = {};
+  let curKey = '';
+  for (let i = 0; i < ansLines.length; i++) {
+    const l = ansLines[i];
+    const t = isSectionTitle(l);
+    if (t) {
+      curKey = t.key;
+      ansGroups[curKey] = splitAnswerItems(t.title);
+    } else if (curKey) {
+      const more = splitAnswerItems(l);
+      ansGroups[curKey] = (ansGroups[curKey] || []).concat(more);
+    }
+  }
+
+  // 3) 按大题分段
+  const sections = [];
+  let secKey = '';
+  let secBuf = [];
+  const flush = function () {
+    if (secKey || secBuf.length) sections.push({ key: secKey, lines: secBuf });
+    secKey = ''; secBuf = [];
+  };
+  for (let i = 0; i < bodyLines.length; i++) {
+    const l = bodyLines[i];
+    const t = isSectionTitle(l);
+    if (t) { flush(); secKey = t.key; secBuf = []; }
+    else secBuf.push(l);
+  }
+  flush();
+
+  // 4) 逐段解析题目并关联答案
+  const out = [];
+  for (let i = 0; i < sections.length && out.length < 30; i++) {
+    const sec = sections[i];
+    const qs = parseSectionQuestions(sec.lines, grade);
+    if (process.env.PARSE_DEBUG) {
+      console.log('[parse] section', sec.key, 'lines=', sec.lines.length, 'questions=', qs.length,
+        'ans=', JSON.stringify(ansGroups[sec.key] || []));
+      sec.lines.forEach(l => console.log('    >', JSON.stringify(String(l).slice(0, 60))));
+    }
+    assignAnswers(qs, ansGroups[sec.key]);
+    for (let j = 0; j < qs.length && out.length < 30; j++) out.push(qs[j]);
+  }
+  // 没有大题号结构时，退回按整页切题
+  if (!out.length) {
+    const qs = parseSectionQuestions(bodyLines, grade);
+    for (let j = 0; j < qs.length && out.length < 30; j++) out.push(qs[j]);
+  }
+
+  // 过滤页面标题/导航/广告等噪声题，并对重复题干去重
+  const NOISE = /题型归纳|查字典|上一篇|下一篇|收藏本站|打印本页|关闭窗口|网站首页|相关阅读|推荐阅读|热门文章|加入收藏|字号[:：]|版权/;
+  const titleCore = String(pageTitle || '').split(/[_\-|]/)[0].trim();
+  const seen = {};
+  const clean = [];
+  for (let i = 0; i < out.length && clean.length < 30; i++) {
+    const q = out[i];
+    const stem = String(q.stem || '').trim();
+    if (stem.length < 6) continue;
+    if (NOISE.test(stem)) continue;
+    // 纯日期、纯数字、纯符号等非题目内容
+    if (/^\d{4}[-/年]\d{1,2}[-/月]\d{1,2}日?$/.test(stem)) continue;
+    if (!/[一-龥?？=＝]/.test(stem) && stem.length < 10) continue;
+    if (titleCore.length >= 8 && stem.indexOf(titleCore.slice(0, 8)) >= 0) continue;
+    const key = stem.replace(/\s+/g, '').slice(0, 28);
+    if (seen[key]) continue;
+    seen[key] = 1;
+    clean.push(q);
+  }
+  return clean;
+}
+
 async function handleFetchUrl(event) {
   const url = String(event.url || '').trim();
   if (!/^https?:\/\//i.test(url) || url.length > 500) {
@@ -265,7 +442,7 @@ async function handleFetchUrl(event) {
   }
   const text = htmlToText(fetched.body);
   const grade = Math.min(6, Math.max(1, parseInt(event.grade, 10) || 3));
-  const questions = parseQuestionsFromText(text, grade);
+  const questions = parseQuestionsFromText(text, grade, fetched.title);
   if (!questions.length) {
     return { ok: false, code: 422, msg: '该网页未解析到题目（可能是动态加载或需要登录）。请打开链接复制题目文本，用「批量粘贴」导入' };
   }
@@ -290,8 +467,7 @@ async function checkTeacher(teacherId) {
   if (!teacherId) return '缺少教师身份，请重新登录后再试';
   try {
     const res = await getApp().database().collection('sync').doc('users').get();
-    const doc = res && (res.data || res);
-    const users = doc && Array.isArray(doc.data) ? doc.data : [];
+    const users = extractUsers(res);
     const ok = users.some(u => u && u.id === teacherId && u.role === 'teacher');
     return ok ? null : '当前账号不是教师身份，不能使用教师题库功能';
   } catch (e) {
@@ -299,6 +475,18 @@ async function checkTeacher(teacherId) {
     console.warn('[solveQuestion] 教师校验读取失败，降级放行：', e && e.message);
     return null;
   }
+}
+
+/* 从不同 SDK 的返回结构中取出用户数组
+ * Web SDK   : { data: [ { name:'users', data:[ 用户... ] } ] }
+ * Node SDK  : { data: [ { name:'users', data:[ 用户... ] } ] } 或 { data:[用户...] }
+ * 兼容多种层级，避免因结构差异把教师误判为“非教师” */
+function extractUsers(res) {
+  var d = (res && res.data) || res || {};
+  var list = Array.isArray(d) ? d : (Array.isArray(d.data) ? d.data : []);
+  // 外层是文档包裹（元素含 data 数组）时再取一层
+  if (list.length && list[0] && Array.isArray(list[0].data)) list = list[0].data;
+  return list.filter(function (u) { return u && typeof u === 'object'; });
 }
 
 /* ---------- 提示词：强约束纯 JSON，禁止臆造 ---------- */
@@ -591,4 +779,14 @@ exports.main = async (event, context) => {
     console.error('[solveQuestion] 未捕获异常：', e);
     return { ok: false, code: 500, msg: friendlyModelErr(e) };
   }
+};
+
+/* 本地沙箱测试钩子（生产运行无副作用）：供 node 直接 require 验证解析逻辑 */
+module.exports.__parse = {
+  parseQuestionsFromText: parseQuestionsFromText,
+  parseSectionQuestions: parseSectionQuestions,
+  isSectionTitle: isSectionTitle,
+  splitAnswerItems: splitAnswerItems,
+  htmlToText: htmlToText,
+  detectTypeAndKP: detectTypeAndKP
 };

@@ -21,15 +21,22 @@
   }
   function friendlyErr(e){
     var raw = String((e && (e.message || e.errMsg || e.error)) || e || '');
+    var code = String((e && (e.code || e.errCode)) || '');
+    var all = raw + ' ' + code;
+    var tail = code ? '（原始码：' + code + '）' : '';
+    if(/EXCEED_AUTHORITY/i.test(all))
+      return '云函数安全规则未放行当前身份：请到 CloudBase 控制台【云函数 → 权限控制】，把 invoke 规则改为 "auth != null"（允许所有已登录用户调用）' + tail;
+    if(/PERMISSION_DENIED|unauthorized|not authorized|insufficient/i.test(all))
+      return '云函数调用权限不足：请到 CloudBase 控制台【云函数 → 权限控制】确认 invoke 规则为 "auth != null"' + tail;
     if(/FUNCTION_NOT_FOUND|function.*not.*found|未找到云函数|不存在/i.test(raw))
-      return '云函数 solveQuestion 尚未部署：可在控制台部署后使用联网取题，或直接复制网页题目用「批量粘贴」（同样免费）';
+      return '云函数 solveQuestion 尚未部署：可在控制台部署后使用联网取题，或直接复制网页题目用「批量粘贴」（同样免费）' + tail;
     if(/timeout|超时|ETIMEDOUT/i.test(raw))
-      return '抓取网页超时，请稍后重试或复制题目用「批量粘贴」';
+      return '抓取网页超时，请稍后重试或复制题目用「批量粘贴」' + tail;
     if(/limit|quota|额度|429/i.test(raw))
-      return '云端调用暂时繁忙，请稍后再试';
-    if(/permission|auth|鉴权/i.test(raw))
-      return '云函数鉴权失败，请确认已开启匿名登录';
-    return '联网取题失败：' + raw.slice(0, 120);
+      return '云端调用暂时繁忙，请稍后再试' + tail;
+    if(/permission|auth|鉴权/i.test(all))
+      return '云函数鉴权失败，请确认已开启匿名登录' + tail;
+    return '联网取题失败：' + raw.slice(0, 120) + tail;
   }
 
   function call(data){
