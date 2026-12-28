@@ -41,7 +41,9 @@
   function eq(a,b){ return norm(a)===norm(b) || num(a)===num(b) && !isNaN(num(a)); }
   function ok(){ return { correct:true, errorType:null, errorLoc:null, reason:null }; }
 
-  /* 模拟 OCR：上传图片后返回各题“识别结果”（演示用，真实环境替换为 OCR 服务） */
+  /* 演示用模拟 OCR（v2.25）：仅当云端 solveQuestion 云函数不可用时的最后兜底，
+   * 返回带 25% 随机偏差的示例结果，前端会明确标注「演示识别结果，请逐题核对」。
+   * 真实识图已由 cloudfunctions/solveQuestion (action:'grade') 承担。 */
   function recognize(homework){
     return homework.questions.map(function(q){
       // 演示：约 25% 概率模拟识别偏差

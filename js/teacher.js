@@ -255,31 +255,45 @@
     var state={ recognized:null, hw:null, stu:null, img:null };
     if(file) file.onchange=function(e){
       var f=e.target.files[0]; if(!f) return;
-      var r=new FileReader(); r.onload=function(ev){ state.img=ev.target.result;
+      global.Import.compressImage(f, 1600, 400).then(function(dataUrl){
+        state.img=dataUrl;
         document.getElementById('g-preview').innerHTML='<img src="'+state.img+'" style="max-height:120px;border-radius:10px;vertical-align:middle"> 已上传';
         if(hwSel.value && stuSel.value){ runRecognize(state, hwSel.value, stuSel.value); }
         else UI.toast('请先选择作业和学生');
-      }; r.readAsDataURL(f);
+      }).catch(function(err){ UI.toast(err.message||'图片处理失败'); });
     };
     hwSel.onchange=stuSel.onchange=function(){ if(hwSel.value&&stuSel.value&&state.img) runRecognize(state, hwSel.value, stuSel.value); };
     window.__gradeState=state;
     document.getElementById('g-publish').onclick=function(){ publishGrade(state); };
   }
-  function runRecognize(state, hwId, stuId){
+  async function runRecognize(state, hwId, stuId){
     var db=DB.get(); state.hw=DB.byId(db.homework,hwId); state.stu=DB.byId(db.students,stuId);
-    UI.toast('AI 识别中…');
-    setTimeout(function(){
-      state.recognized = AI.recognize(state.hw);
-      var box=document.getElementById('g-recognize');
-      box.innerHTML = '<div class="muted" style="margin-bottom:8px">AI 已识别 '+state.recognized.length+' 道题，请核对并修正：</div>'+
-        state.hw.questions.map(function(q,i){
-          var rec=state.recognized[i];
-          return '<div class="q"><div class="q-meta"><span class="tag">'+UI.esc(q.kp)+'</span><span class="tag">'+UI.esc(q.type)+'</span>'+(rec.sure?'':'<span class="pill warn">识别存疑</span>')+'</div>'+
-            '<div>'+UI.esc(q.stem)+' <span class="muted">（标准：'+UI.esc(q.answer)+'）</span></div>'+
-            '<div style="margin-top:8px">学生作答：<input id="rec-'+i+'" value="'+UI.esc(rec.recognized)+'"></div></div>';
-        }).join('');
-      document.getElementById('g-publish').disabled=false;
-    }, 700);
+    if(!state.hw || !state.stu){ UI.toast('请先选择作业和学生'); return; }
+    var box=document.getElementById('g-recognize'), pub=document.getElementById('g-publish');
+    if(pub) pub.disabled=true;
+    box.innerHTML='<div class="imp-ai-note">🤖 AI 正在逐题识别学生手写作答，请稍候…</div>';
+    var questions=state.hw.questions.map(function(q){ return { qid:q.id, stem:q.stem, type:q.type }; });
+    var res=(global.CloudSolve && global.CloudSolve.available())
+      ? await global.CloudSolve.gradeSheet({ image:state.img, questions:questions })
+      : { ok:false, msg:(global.CloudSolve?global.CloudSolve.reason():'云端未连接')+'，已切换为演示识别，请逐题核对' };
+    if(!res || !res.ok){
+      state.recognized=AI.recognize(state.hw); state.demo=true;
+      box.innerHTML='<div class="imp-ai-note">AI 识题暂不可用：'+UI.esc((res&&res.msg)||'未知原因')+
+        '。当前显示的是演示识别结果（非真实识图），请务必逐题核对修改。</div>'+renderRecognizeRows(state);
+    } else {
+      state.recognized=(res.data.results||[]).map(function(r,i){ return { qid:questions[i].qid, recognized:r.recognized, sure:r.sure }; });
+      state.demo=false;
+      box.innerHTML='<div class="imp-ai-note ok">✅ 已识别学生作答，请逐题核对并修正后再发布成绩。</div>'+renderRecognizeRows(state);
+    }
+    if(pub) pub.disabled=false;
+  }
+  function renderRecognizeRows(state){
+    return state.hw.questions.map(function(q,i){
+      var rec=state.recognized[i]||{recognized:'',sure:false};
+      return '<div class="q"><div class="q-meta"><span class="tag">'+UI.esc(q.kp)+'</span><span class="tag">'+UI.esc(q.type)+'</span>'+(rec.sure?'':'<span class="pill warn">识别存疑</span>')+'</div>'+
+        '<div>'+UI.esc(q.stem)+' <span class="muted">（标准：'+UI.esc(q.answer)+'）</span></div>'+
+        '<div style="margin-top:8px">学生作答：<input id="rec-'+i+'" value="'+UI.esc(rec.recognized)+'"></div></div>';
+    }).join('');
   }
   function publishGrade(state){
     if(!state.recognized||!state.hw||!state.stu){ UI.toast('请先完成识别'); return; }
@@ -387,6 +401,7 @@
         (q.img?'<img class="imp-thumb" src="'+q.img+'" alt="题目图片">':'')+
         '<textarea class="imp-stem" data-i="'+i+'" rows="2" placeholder="题干">'+UI.esc(q.stem||'')+'</textarea>'+
         (q.options?'<div class="muted imp-opt">选项：'+q.options.map(function(o,j){return 'ABCD'[j]+'. '+UI.esc(o);}).join('　')+'</div>':'')+
+        (q.analysis&&q.analysis.solution?'<div class="imp-ai-note" style="margin:4px 0">📖 AI 解析：'+UI.esc(q.analysis.solution)+(q.analysis.errorCause?' ｜ 常见错因：'+UI.esc(q.analysis.errorCause):'')+'</div>':'')+
         '<div class="row"><input class="imp-ans" data-i="'+i+'" value="'+UI.esc(q.answer||'')+'" placeholder="标准答案" style="flex:1">'+
         '<input class="imp-grade" data-i="'+i+'" type="number" min="1" max="6" value="'+(q.grade||3)+'" style="width:60px"></div></div>';
     }).join('')+'<datalist id="imp-kplist">'+kpOptions()+'</datalist>';
@@ -399,7 +414,8 @@
       var val=function(cls,def){ var e=document.querySelector('.'+cls+'[data-i="'+i+'"]'); return e ? e.value : def; };
       out.push({ stem:stemEl.value.trim(), answer:val('imp-ans','').trim(),
         type:val('imp-type','填空'), kp:val('imp-kp','').trim()||'综合应用',
-        grade:+val('imp-grade',3)||3, options:q.options||null, img:q.img||null, source:q.source||'教师上传' });
+        grade:+val('imp-grade',3)||3, options:q.options||null, img:q.img||null, source:q.source||'教师上传',
+        analysis:q.analysis||null, aiConfidence:q.aiConfidence||null, aiNote:q.aiNote||null });
     });
     return out;
   }
@@ -461,31 +477,72 @@
       }; r.readAsText(f,'UTF-8');
     };
   }
+  /* 拍照识题（v2.25）：优先调用云函数 solveQuestion 自动识别+分步解题；
+   * 云函数未部署/云端未连接/识别失败时，自动降级为手工对照图片录入（不是报错）。 */
   function uploadImage(file){
-    global.Import.compressImage(file).then(function(dataUrl){
+    global.Import.compressImage(file, 1600, 400).then(function(dataUrl){
+      if(!global.CloudSolve || !global.CloudSolve.available()){
+        manualImageModal(dataUrl, global.CloudSolve ? global.CloudSolve.reason() : '云端未连接');
+        return;
+      }
       var body='<img class="imp-preview" src="'+dataUrl+'" alt="题目图片">'+
-        '<div class="muted imp-tip">图片已压缩为题目附图。请对照图片填写题干与答案（下一步接入 AI 识图后可自动识别）。</div>'+
-        '<div class="row wrap"><label>年级<select id="ui-grade">'+[1,2,3,4,5,6].map(function(g){return '<option value="'+g+'">'+g+'年级</option>';}).join('')+'</select></label>'+
-        '<label style="flex:1">题型<select id="ui-type"><option value="">自动识别</option>'+['选择','判断','填空','竖式','口算','应用题'].map(function(t){return '<option>'+t+'</option>';}).join('')+'</select></label></div>'+
-        '<div class="imp-field">知识点<input id="ui-kp" list="imp-kplist" placeholder="留空自动识别"></div>'+
-        '<div class="imp-field">题干<textarea id="ui-stem" rows="3" placeholder="对照图片输入题干"></textarea></div>'+
-        '<div class="imp-field">标准答案<input id="ui-ans" placeholder="答案"></div>'+
-        '<datalist id="imp-kplist">'+kpOptions()+'</datalist>';
-      UI.modal({ title:'📷 拍照/图片录入', body:body, actions:[
-        {label:'取消',cls:'',onClick:function(c){c();}},
-        {label:'保存题目',cls:'btn-primary',onClick:async function(c){
-          var stem=document.getElementById('ui-stem').value.trim();
-          if(!stem){ UI.toast('请先输入题干'); return; }
-          var grade=+document.getElementById('ui-grade').value, ans=document.getElementById('ui-ans').value.trim();
-          var q={ stem:stem, answer:ans, type:document.getElementById('ui-type').value||global.Import.detectType(stem,null,ans),
-            kp:document.getElementById('ui-kp').value.trim()||global.Import.detectKP(stem,grade),
-            grade:grade, img:dataUrl, source:'拍照上传' };
-          var r=await global.Import.addQuestions([q]);
-          UI.toast(r.sync&&r.sync.ok?'已入库并同步云端':'已存本机，云端同步失败请点 🔄 重试', 3000);
-          c(); App.render();
-        }}
-      ]});
+        '<div id="ai-solve-status" class="imp-ai-note">🤖 AI 正在识题并生成分步解析，请稍候…</div>'+
+        '<div id="ai-solve-out"></div>';
+      var close=UI.modal({ title:'📷 AI 拍照识题', body:body,
+        actions:[{label:'取消',cls:'',onClick:function(c){c();}}] });
+      global.CloudSolve.solve({ image:dataUrl, grade:3 }).then(function(res){
+        var st=document.getElementById('ai-solve-status');
+        if(!st) return; // 弹窗已关闭
+        if(!res || !res.ok){
+          st.className='imp-ai-note';
+          st.innerHTML='<b>AI 识题暂不可用：</b>'+UI.esc((res&&res.msg)||'未知原因')+
+            '<div class="muted">这不是报错，功能都正常，可手工对照图片录入。</div>'+
+            '<button type="button" class="btn btn-sm" id="ai-manual-btn">✏️ 手工录入</button>';
+          var mb=document.getElementById('ai-manual-btn');
+          if(mb) mb.onclick=function(){ close(); manualImageModal(dataUrl,''); };
+          return;
+        }
+        var d=res.data;
+        st.className='imp-ai-note ok';
+        st.innerHTML='✅ AI 已识别'+(d.confidence==='low'?' · <b>识别存疑，请重点核对</b>':'')+
+          (d.note?'<div class="muted">'+UI.esc(d.note)+'</div>':'')+
+          '<div class="muted">AI 仅作起草，请核对题干、答案与解析后再入库。</div>';
+        var q={ stem:d.stem, answer:d.answer, options:d.options, type:d.type, kp:d.kp, grade:d.grade||3,
+          img:dataUrl, source:'AI识题', analysis:d.analysis||null, aiConfidence:d.confidence||'medium', aiNote:d.note||'' };
+        var out=document.getElementById('ai-solve-out');
+        out.innerHTML='<div class="q"><div><b>识别题干：</b>'+UI.esc(d.stem)+'</div>'+
+          '<div style="margin-top:4px"><b>标准答案：</b>'+UI.esc(d.answer)+'</div>'+
+          (d.analysis&&d.analysis.solution?'<div class="muted" style="margin-top:6px">💡 '+UI.esc(d.analysis.solution)+'</div>':'')+
+          '<div class="row" style="margin-top:8px"><button type="button" class="btn btn-primary btn-sm" id="ai-confirm">核对并入库</button>'+
+          '<button type="button" class="btn btn-sm" id="ai-retry">重新识别</button></div></div>';
+        document.getElementById('ai-confirm').onclick=function(){ close(); confirmImport([q],'AI 识题 · 核对入库'); };
+        document.getElementById('ai-retry').onclick=function(){ close(); uploadImage(file); };
+      });
     }).catch(function(err){ UI.toast(err.message||'图片处理失败'); });
+  }
+  function manualImageModal(dataUrl, note){
+    var body='<img class="imp-preview" src="'+dataUrl+'" alt="题目图片">'+
+      (note?'<div class="imp-ai-note">AI 识题暂不可用（'+UI.esc(note)+'）。这不是报错，功能都正常，请对照图片手工录入。</div>':'')+
+      '<div class="row wrap"><label>年级<select id="ui-grade">'+[1,2,3,4,5,6].map(function(g){return '<option value="'+g+'">'+g+'年级</option>';}).join('')+'</select></label>'+
+      '<label style="flex:1">题型<select id="ui-type"><option value="">自动识别</option>'+['选择','判断','填空','竖式','口算','应用题'].map(function(t){return '<option>'+t+'</option>';}).join('')+'</select></label></div>'+
+      '<div class="imp-field">知识点<input id="ui-kp" list="imp-kplist" placeholder="留空自动识别"></div>'+
+      '<div class="imp-field">题干<textarea id="ui-stem" rows="3" placeholder="对照图片输入题干"></textarea></div>'+
+      '<div class="imp-field">标准答案<input id="ui-ans" placeholder="答案"></div>'+
+      '<datalist id="imp-kplist">'+kpOptions()+'</datalist>';
+    UI.modal({ title:'📷 拍照/图片录入', body:body, actions:[
+      {label:'取消',cls:'',onClick:function(c){c();}},
+      {label:'保存题目',cls:'btn-primary',onClick:async function(c){
+        var stem=document.getElementById('ui-stem').value.trim();
+        if(!stem){ UI.toast('请先输入题干'); return; }
+        var grade=+document.getElementById('ui-grade').value, ans=document.getElementById('ui-ans').value.trim();
+        var q={ stem:stem, answer:ans, type:document.getElementById('ui-type').value||global.Import.detectType(stem,null,ans),
+          kp:document.getElementById('ui-kp').value.trim()||global.Import.detectKP(stem,grade),
+          grade:grade, img:dataUrl, source:'拍照上传' };
+        var r=await global.Import.addQuestions([q]);
+        UI.toast(r.sync&&r.sync.ok?'已入库并同步云端':'已存本机，云端同步失败请点 🔄 重试', 3000);
+        c(); App.render();
+      }}
+    ]});
   }
   function searchBank(){
     var body='<input id="sb-q" style="width:100%" placeholder="输入题干关键词，搜自建题库">'+
@@ -497,7 +554,13 @@
       var v=inp.value.trim(), out=document.getElementById('sb-out');
       if(!v){ out.innerHTML='<span class="muted">输入后自动匹配题库中的相似题</span>'; return; }
       var hits=global.Import.findSimilar(v, DB.get().questionBank, 8);
-      if(!hits.length){ out.innerHTML='<p class="muted">题库暂无相似题，可用「批量粘贴 / 拍照上传」把它加入知识库。</p>'; return; }
+      if(!hits.length){
+        out.innerHTML='<p class="muted">题库暂无相似题，可用「批量粘贴 / 拍照识题」把它加入知识库。</p>'+
+          '<button type="button" class="btn btn-sm btn-primary" id="sb-cam">📷 拍照识题入库</button>';
+        var cam=document.getElementById('sb-cam');
+        if(cam) cam.onclick=function(){ closeSearch(); var f=document.getElementById('bk-img'); if(f) f.click(); };
+        return;
+      }
       out.innerHTML=hits.map(function(h,i){
         var q=h.q;
         return '<div class="q"><div class="q-meta"><span class="tag">匹配度 '+Math.round(h.score*100)+'%</span><span class="tag">'+UI.esc(q.type)+'</span><span class="tag">'+UI.esc(q.kp)+'</span></div>'+

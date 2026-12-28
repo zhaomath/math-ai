@@ -241,6 +241,7 @@
    * 返回 Promise<analysis>。 */
   async function load(w, q){
     if (w && w.analysis && w.analysis.solution) return w.analysis;
+    if (q && q.analysis && q.analysis.solution) return q.analysis; // v2.25：优先复用 AI 云函数生成的解析
     var a = build(w, q);
     if (w && w.id) {
       try {
@@ -289,7 +290,7 @@
 
   /* 练习即时反馈 / 弹窗：直接弹出完整解析 modal */
   function modal(q, wlike){
-    var a = build(wlike, q);
+    var a = (q && q.analysis && q.analysis.solution) ? q.analysis : build(wlike, q);
     UI.modal({
       title: '📖 文字解析' + (q && q.kp ? ' · ' + q.kp : ''),
       body: cardHTML({ id:'modal' }, q, a),

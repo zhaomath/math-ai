@@ -325,6 +325,8 @@
         options: (item.options && item.options.length) ? item.options : null,
         img: item.img || null,
         source: item.source || '教师上传',
+        analysis: item.analysis || null,
+        aiConfidence: item.aiConfidence || null,
         createdAt: now
       };
       db.questionBank.push(q);

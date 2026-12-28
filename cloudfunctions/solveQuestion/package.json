@@ -1,0 +1,10 @@
+{
+  "name": "solveQuestion",
+  "version": "1.0.0",
+  "description": "小学数学AI助教 · 拍照识题与自动分步解题云函数（阶段②）",
+  "main": "index.js",
+  "private": true,
+  "dependencies": {
+    "@cloudbase/node-sdk": "^3.19.0"
+  }
+}
