@@ -16,3 +16,6 @@ _build/package.json
 _build/probe*.js
 vendor/cloudbase.esm.js
 
+# 云函数控制台上传包（本地打包，无需提交）
+cloudfunctions/*.zip
+

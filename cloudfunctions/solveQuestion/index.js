@@ -14,14 +14,16 @@
  *     image:     'data:image/jpeg;base64,...'   // 可选，单图 ≤1.5MB，前端压缩后传入
  *     stem:      '题干文字（可选，图片识别后可补充）',
  *     grade:     3,                            // 1~6，默认 3
- *     action:    'solve' | 'recognize' | 'grade',
- *                                              // solve(默认): 识别+解题；recognize: 仅识别；
- *                                              // grade: 识别学生手写作答图片（需同时传 questions）
+ *     action:    'fetchUrl' | 'solve' | 'recognize' | 'grade',
+ *                                              // fetchUrl: 免费联网取题（纯网页抓取解析，不调用大模型，零 Token 费用）
+ *                                              // solve/recognize/grade: 视觉模型识题（按 Token 计费，v2.26 起前端已停用）
+ *     url:       'https://...'                 // 仅 action:'fetchUrl' 需要，公开习题网页地址
  *     questions: [{ stem, type }],             // 仅 action:'grade' 需要，按作业题序传入（不传标准答案）
  *     teacherId: 't1'                          // 教师账号 ID，用于轻量身份校验
  *   }
  *
  * 输出：
+ *   fetchUrl 模式：{ ok:true, code:0, data:{ questions, sourceUrl, title } }
  *   grade 模式：{ ok:true, code:0, data:{ results:[{recognized, sure, note}], confidence, note }, meta:{...} }
  *   { ok:true, code:0, data:{ stem, answer, options, type, kp, grade,
  *     analysis:{ errorCause, solution, steps, knowledge, tips },
@@ -38,6 +40,9 @@
 'use strict';
 
 const tcb = require('@cloudbase/node-sdk');
+const http = require('http');
+const https = require('https');
+const { URL } = require('url');
 
 const ENV_ID = process.env.TCB_ENV || 'math-ai-1gabcde123-d1cgz20891cc0';
 const MODEL_VISION = process.env.AI_MODEL || 'hy4';
@@ -58,6 +63,213 @@ let _app = null;
 function getApp() {
   if (!_app) _app = tcb.init({ env: ENV_ID, timeout: 60000 });
   return _app;
+}
+
+/* ============================================================================
+ * 免费联网取题（action:'fetchUrl'）—— 纯网页抓取 + 正则解析
+ * 不调用任何大模型，不消耗 Token 点，仅使用套餐内云函数调用配额
+ * ============================================================================ */
+const MAX_PAGE_BYTES = 1.5 * 1024 * 1024;
+const FETCH_TIMEOUT = 12000;
+
+function isPrivateHost(host) {
+  const h = String(host || '').toLowerCase();
+  if (h === 'localhost' || h === '::1' || h.endsWith('.local') || h.endsWith('.internal')) return true;
+  if (/^(127|0|10)\./.test(h) || /^192\.168\./.test(h) || /^169\.254\./.test(h)) return true;
+  const m = h.match(/^172\.(\d+)\./);
+  return !!(m && +m[1] >= 16 && +m[1] <= 31);
+}
+
+function fetchText(url, redirects) {
+  return new Promise((resolve, reject) => {
+    let u;
+    try { u = new URL(url); } catch (e) { return reject(new Error('网址格式不正确')); }
+    if (!/^https?:$/.test(u.protocol)) return reject(new Error('仅支持 http/https 网页'));
+    if (isPrivateHost(u.hostname)) return reject(new Error('不允许抓取本机或内网地址'));
+    const lib = u.protocol === 'https:' ? https : http;
+    const req = lib.get(u, {
+      timeout: FETCH_TIMEOUT,
+      headers: {
+        'User-Agent': 'Mozilla/5.0 (compatible; MathAI-Tutor/1.0; +teacher-question-import)',
+        'Accept': 'text/html,text/plain;q=0.9,*/*;q=0.5'
+      }
+    }, res => {
+      const code = res.statusCode || 0;
+      if (code >= 300 && code < 400 && res.headers.location) {
+        res.resume();
+        if ((redirects || 0) >= 3) return reject(new Error('网页重定向次数过多'));
+        let next;
+        try { next = new URL(res.headers.location, u).toString(); } catch (e) { return reject(new Error('重定向地址无效')); }
+        return resolve(fetchText(next, (redirects || 0) + 1));
+      }
+      if (code < 200 || code >= 300) {
+        res.resume();
+        return reject(new Error('网页返回 HTTP ' + code));
+      }
+      const ct = String(res.headers['content-type'] || '').toLowerCase();
+      if (ct && !/html|text|json|xml/.test(ct)) {
+        res.resume();
+        return reject(new Error('该链接不是网页或文本，无法解析题目'));
+      }
+      const chunks = [];
+      let size = 0;
+      res.on('data', chunk => {
+        size += chunk.length;
+        if (size > MAX_PAGE_BYTES) {
+          res.destroy();
+          return reject(new Error('网页内容过大（上限 1.5MB）'));
+        }
+        chunks.push(chunk);
+      });
+      res.on('end', () => {
+        const buf = Buffer.concat(chunks);
+        const enc = (ct.match(/charset\s*=\s*([\w-]+)/) || [])[1] || '';
+        let text;
+        try {
+          text = /gbk|gb2312|gb18030/i.test(enc) ? new TextDecoder('gbk').decode(buf) : buf.toString('utf8');
+        } catch (e) { text = buf.toString('utf8'); }
+        const titleMatch = text.match(/<title[^>]*>([\s\S]*?)<\/title>/i);
+        resolve({ body: text, title: titleMatch ? titleMatch[1].replace(/<[^>]+>/g, '').trim() : '' });
+      });
+      res.on('error', reject);
+    });
+    req.on('timeout', () => { req.destroy(new Error('抓取网页超时')); });
+    req.on('error', reject);
+  });
+}
+
+function htmlToText(html) {
+  let s = String(html || '')
+    .replace(/<script[\s\S]*?<\/script>/gi, ' ')
+    .replace(/<style[\s\S]*?<\/style>/gi, ' ')
+    .replace(/<noscript[\s\S]*?<\/noscript>/gi, ' ')
+    .replace(/<(br|\/p|\/div|\/li|\/tr|\/h[1-6]|hr)\b[^>]*>/gi, '\n')
+    .replace(/<[^>]+>/g, ' ')
+    .replace(/&nbsp;/gi, ' ').replace(/&amp;/gi, '&').replace(/&lt;/gi, '<')
+    .replace(/&gt;/gi, '>').replace(/&quot;/gi, '"').replace(/&#39;/gi, "'")
+    .replace(/[ \t\u00a0]+/g, ' ')
+    .replace(/\n\s*\n+/g, '\n');
+  return s.split('\n').map(l => l.trim()).filter(Boolean).join('\n');
+}
+
+function detectTypeAndKP(stem, options, answer) {
+  let type = '填空';
+  if (options && options.length >= 2) type = '选择';
+  else if (/判断|对吗|是否正确|对的打|错的打|打√|打×|[（(]\s*[√×]\s*[）)]/.test(stem)) type = '判断';
+  else if (/^[\d\s+\-×÷=().]+$/.test(stem)) type = /^[\d\s+\-×÷=().]{0,12}$/.test(stem) ? '口算' : '竖式';
+  else if (/多少|一共|还剩|平均每|面积是|周长是|几倍|时间|千米|米|厘米|元|千克/.test(stem)) type = '应用题';
+  else if (/[□_]{2,}|填一填|括号里/.test(stem)) type = '填空';
+  const kpRules = [
+    ['分数初步认识', /分数|几分之几|分子|分母|平均分成\s*\d+\s*份.*(?:其|它|这个)/],
+    ['圆的周长面积', /圆|半径|直径|周长|π/],
+    ['百分数', /%|百分之|百分数|折扣/],
+    ['多边形面积', /平行四边形|三角形面积|梯形/],
+    ['长方形正方形面积', /长方形|正方形|面积|平方厘米|平方米/],
+    ['长度单位', /厘米|米|分米|毫米|千米|长度/],
+    ['认识人民币', /元|角|分|人民币|多少钱/],
+    ['认识钟表', /时|分|钟面|经过时间/],
+    ['小数乘除法', /小数.*[×÷]|乘小数|除以小数/],
+    ['小数加减法', /小数|元角/],
+    ['因数与倍数', /因数|倍数|质数|合数|公倍数/],
+    ['运算律', /简便计算|运算律|乘法分配|结合律/],
+    ['大数的认识', /万|亿|读数|写数|近似数/],
+    ['表内除法', /÷|除以|平均分给|每份/],
+    ['表内乘法', /×|乘以|口诀/],
+    ['两三位数乘一位数', /[2-9]\d{1,2}\s*[×x]\s*\d/],
+    ['分数乘除', /分数.*[×÷]/]
+  ];
+  let kp = '综合应用';
+  for (let i = 0; i < kpRules.length; i++) {
+    if (kpRules[i][1].test(stem)) { kp = kpRules[i][0]; break; }
+  }
+  return { type: type, kp: kp };
+}
+
+function parseQuestionsFromText(text, grade) {
+  const lines = String(text || '').split('\n').map(l => l.trim()).filter(Boolean);
+  const numRe = /^(?:第\s*(\d{1,3})\s*题[.、．)）:：]?\s*|(\d{1,3})\s*[.、．)）:：]\s*)(.*)$/;
+  const blocks = [];
+  let cur = null;
+  for (let i = 0; i < lines.length; i++) {
+    const line = lines[i];
+    const m = line.match(numRe);
+    if (m) {
+      const no = parseInt(m[1] || m[2], 10);
+      if (no >= 1 && no <= 200) {
+        if (cur) blocks.push(cur);
+        cur = { no: no, lines: m[3] ? [m[3]] : [] };
+        continue;
+      }
+    }
+    if (cur) cur.lines.push(line);
+  }
+  if (cur) blocks.push(cur);
+  const out = [];
+  for (let i = 0; i < blocks.length && out.length < 30; i++) {
+    const b = blocks[i];
+    const joined = b.lines.join(' ');
+    const stemLines = [], optLines = [];
+    let answer = '';
+    for (let j = 0; j < b.lines.length; j++) {
+      const l = b.lines[j];
+      const am = l.match(/(?:参考)?答案\s*[:：]\s*(.+)$/i);
+      if (am) { answer = am[1].trim(); continue; }
+      const optMatches = Array.from(l.matchAll(/(?:^|\s)([A-D])\s*[.、．)）]\s*/g));
+      if (optMatches.length) {
+        for (let k = 0; k < optMatches.length; k++) {
+          const start = optMatches[k].index + optMatches[k][0].length;
+          const end = (k + 1 < optMatches.length) ? optMatches[k + 1].index : l.length;
+          const val = l.slice(start, end).trim();
+          if (val) optLines.push(val);
+        }
+        continue;
+      }
+      if (!stemLines.length && /^(选项|选择题|填空|判断|计算|解答)[:：]/.test(l)) continue;
+      stemLines.push(l);
+    }
+    const stem = stemLines.join(' ').replace(/\s+/g, ' ').trim();
+    if (stem.length < 5 || stem.length > 600) continue;
+    if (!/[?？=＝\d一-龥]/.test(stem)) continue;
+    if (/^(首页|目录|版权所有|登录|注册|更多|上一篇|下一篇)/.test(stem)) continue;
+    let options = null;
+    if (optLines.length >= 2) {
+      options = optLines.map(o => o.replace(/^[A-Da-d]\s*[.、．)）]\s*/, '').trim()).filter(Boolean);
+    }
+    const d = detectTypeAndKP(stem, options, answer);
+    out.push({
+      stem: stem, answer: answer, options: options,
+      type: d.type, kp: d.kp, grade: grade, source: '联网取题'
+    });
+  }
+  return out;
+}
+
+async function handleFetchUrl(event) {
+  const url = String(event.url || '').trim();
+  if (!/^https?:\/\//i.test(url) || url.length > 500) {
+    return { ok: false, code: 400, msg: '请输入以 http:// 或 https:// 开头的公开网页地址' };
+  }
+  try {
+    const u = new URL(url);
+    if (isPrivateHost(u.hostname)) {
+      return { ok: false, code: 400, msg: '不允许抓取本机或内网地址，请使用公开习题网页链接' };
+    }
+  } catch (e) {
+    return { ok: false, code: 400, msg: '网址格式不正确' };
+  }
+  let fetched;
+  try {
+    fetched = await fetchText(url, 0);
+  } catch (e) {
+    return { ok: false, code: 502, msg: '抓取网页失败：' + (e.message || '网站不可访问') + '。可打开链接复制题目，用「批量粘贴」导入' };
+  }
+  const text = htmlToText(fetched.body);
+  const grade = Math.min(6, Math.max(1, parseInt(event.grade, 10) || 3));
+  const questions = parseQuestionsFromText(text, grade);
+  if (!questions.length) {
+    return { ok: false, code: 422, msg: '该网页未解析到题目（可能是动态加载或需要登录）。请打开链接复制题目文本，用「批量粘贴」导入' };
+  }
+  return { ok: true, code: 0, data: { questions: questions, sourceUrl: url, title: fetched.title } };
 }
 
 /* ---------- 基础校验 ---------- */
@@ -81,7 +293,7 @@ async function checkTeacher(teacherId) {
     const doc = res && (res.data || res);
     const users = doc && Array.isArray(doc.data) ? doc.data : [];
     const ok = users.some(u => u && u.id === teacherId && u.role === 'teacher');
-    return ok ? null : '当前账号不是教师身份，不能使用拍照识题';
+    return ok ? null : '当前账号不是教师身份，不能使用教师题库功能';
   } catch (e) {
     // 云端用户文档暂不可读时不阻断教师使用（例如首次部署尚未同步），记录日志即可
     console.warn('[solveQuestion] 教师校验读取失败，降级放行：', e && e.message);
@@ -333,6 +545,9 @@ exports.main = async (event, context) => {
 
     const teacherErr = await checkTeacher(event.teacherId);
     if (teacherErr) return { ok: false, code: 403, msg: teacherErr };
+
+    // 免费联网取题：不调用任何大模型、不消耗 Token 点
+    if (event.action === 'fetchUrl') return await handleFetchUrl(event);
 
     const hasImage = !!event.image;
     const stem = String(event.stem || '').trim();

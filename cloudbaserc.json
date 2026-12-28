@@ -1,0 +1,20 @@
+{
+  "$schema": "https://static.cloudbase.net/cli/cloudbaserc.schema.json",
+  "envId": "math-ai-1gabcde123-d1cgz20891cc0",
+  "functionRoot": "cloudfunctions",
+  "functions": [
+    {
+      "name": "solveQuestion",
+      "runtime": "Nodejs18.15",
+      "handler": "index.main",
+      "timeout": 60,
+      "memorySize": 512,
+      "installDependency": true,
+      "description": "免费联网取题云函数（教师端抓取公开习题网页并解析为结构化题目）",
+      "ignore": [
+        "**/*.md",
+        "**/*.zip"
+      ]
+    }
+  ]
+}
