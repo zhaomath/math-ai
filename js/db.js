@@ -320,6 +320,128 @@
    * 而 users 是唯一完整同步的集合。这里以 users 为权威源补齐 students/parents，
    * 再以 students 为源补齐每个班级的 studentIds，保证概览、班级管理、学情分析一致。
    * 返回 true 表示发生了补齐（需要回写云端）。 */
+  /* ---------- v2.29：班级删除与关联数据清理 ---------- */
+
+  /* 清理某个班级的全部关联数据（删除班级时调用）
+   * 原则：学生账号、家长账号、积分、错题本（闯关来源）一律保留；
+   *       仅删除已随班级失效的作业、提交记录与「作业来源」的错题。 */
+  function purgeClassData(db, classId){
+    var stat={ students:0, homework:0, submissions:0, wrongBook:0, challenges:0 };
+    if(!db || !classId) return stat;
+    // 1) 学生解除班级绑定（账号与积分保留）
+    (db.students||[]).forEach(function(s){
+      if(s && s.classId===classId){ s.classId=null; s.updatedAt=Date.now(); stat.students++; }
+    });
+    (db.users||[]).forEach(function(u){
+      if(u && u.role==='student' && u.classId===classId){ u.classId=null; u.updatedAt=Date.now(); }
+    });
+    // 2) 本班作业
+    var hwIds={};
+    db.homework=(db.homework||[]).filter(function(h){
+      if(h && h.classId===classId){ hwIds[h.id]=1; stat.homework++; return false; }
+      return true;
+    });
+    // 3) 属于这些作业的提交记录
+    db.submissions=(db.submissions||[]).filter(function(s){
+      if(s && hwIds[s.hwId]){ stat.submissions++; return false; }
+      return true;
+    });
+    // 4) 作业来源的错题（题目已随作业删除，一并清理）；闯关错题保留
+    db.wrongBook=(db.wrongBook||[]).filter(function(w){
+      if(w && w.hwId && hwIds[w.hwId]){ stat.wrongBook++; return false; }
+      return true;
+    });
+    // 5) 闯关关卡：仅移出该班的推送范围；范围清空则转草稿（不会意外面向全体）
+    (db.challenges||[]).forEach(function(ch){
+      if(ch && ch.classIds && ch.classIds.indexOf(classId)>=0){
+        ch.classIds=ch.classIds.filter(function(x){ return x!==classId; });
+        if(!(ch.classIds&&ch.classIds.length) && !(ch.studentIds&&ch.studentIds.length)) ch.status='draft';
+        ch.updatedAt=Date.now(); stat.challenges++;
+      }
+    });
+    return stat;
+  }
+
+  /* 清理「已删除班级」遗留的孤儿引用（历史残留体检） */
+  function purgeOrphanClassData(db){
+    var stat={ students:0, homework:0, submissions:0, challenges:0, total:0 };
+    if(!db) return stat;
+    var alive={};
+    (db.classes||[]).forEach(function(c){ if(c && c.id) alive[c.id]=1; });
+    // 学生 classId 指向不存在的班级
+    (db.students||[]).forEach(function(s){
+      if(s && s.classId && !alive[s.classId]){ s.classId=null; s.updatedAt=Date.now(); stat.students++; }
+    });
+    (db.users||[]).forEach(function(u){
+      if(u && u.role==='student' && u.classId && !alive[u.classId]){ u.classId=null; u.updatedAt=Date.now(); }
+    });
+    // 作业 classId 指向不存在的班级 → 删除作业及其提交
+    var hwIds={};
+    db.homework=(db.homework||[]).filter(function(h){
+      if(h && h.classId && !alive[h.classId]){ hwIds[h.id]=1; stat.homework++; return false; }
+      return true;
+    });
+    db.submissions=(db.submissions||[]).filter(function(s){
+      if(s && s.hwId && hwIds[s.hwId]){ stat.submissions++; return false; }
+      if(s && s.hwId && !hwIds[s.hwId]){
+        // 提交指向已不存在的作业 → 清理（其作业早已删除）
+        var exists=(db.homework||[]).some(function(h){ return h && h.id===s.hwId; });
+        if(!exists){ stat.submissions++; return false; }
+      }
+      return true;
+    });
+    // 闯关关卡里指向不存在班级的推送范围
+    (db.challenges||[]).forEach(function(ch){
+      if(ch && ch.classIds && ch.classIds.length){
+        var before=ch.classIds.length;
+        ch.classIds=ch.classIds.filter(function(x){ return alive[x]; });
+        if(ch.classIds.length!==before){
+          if(!(ch.classIds.length) && !(ch.studentIds&&ch.studentIds.length)) ch.status='draft';
+          ch.updatedAt=Date.now(); stat.challenges++;
+        }
+      }
+    });
+    stat.total=stat.students+stat.homework+stat.submissions+stat.challenges;
+    return stat;
+  }
+
+  /* 按「明确指定的目标班级」删除，归属校验 + 关联数据清理
+   * 返回 {ok, code, msg, name, stat}；失败时 db 不做任何改动。 */
+  function deleteClassData(db, targetId, teacherId){
+    if(!db) return { ok:false, code:'NO_DB', msg:'数据尚未就绪，请稍后再试' };
+    var id=String(targetId==null?'':targetId).trim();
+    if(!id) return { ok:false, code:'NO_TARGET', msg:'未指定要删除的班级' };
+    var target=null, i;
+    for(i=0;i<(db.classes||[]).length;i++){
+      if(db.classes[i] && db.classes[i].id===id){ target=db.classes[i]; break; }
+    }
+    if(!target) return { ok:false, code:'NOT_FOUND', msg:'目标班级不存在或已被删除' };
+    if(target.teacherId && teacherId && target.teacherId!==teacherId){
+      return { ok:false, code:'FORBIDDEN', msg:'无权限：该班级不属于当前账号，无法删除' };
+    }
+    // 备份受影响记录，便于异常时回滚（保存失败时用得着）
+    var backup={
+      classes:(db.classes||[]).slice(),
+      students:(db.students||[]).map(function(s){ return s; }),
+      homework:(db.homework||[]).slice(),
+      submissions:(db.submissions||[]).slice(),
+      wrongBook:(db.wrongBook||[]).slice(),
+      challenges:(db.challenges||[]).slice()
+    };
+    try {
+      // 精确按 id 删除：同名班级不受影响
+      db.classes=(db.classes||[]).filter(function(c){ return c.id!==id; });
+      var stat=purgeClassData(db,id);
+      return { ok:true, code:0, msg:'已删除班级「'+target.name+'」', name:target.name, stat:stat, backup:backup };
+    } catch(e) {
+      // 异常时恢复，保证数据一致性
+      db.classes=backup.classes; db.students=backup.students;
+      db.homework=backup.homework; db.submissions=backup.submissions;
+      db.wrongBook=backup.wrongBook; db.challenges=backup.challenges;
+      return { ok:false, code:'ERROR', msg:'删除失败：'+(e && e.message ? e.message : '未知错误')+'，数据未改动' };
+    }
+  }
+
   function normalize(db){
     if(!db || !Array.isArray(db.users)) return false;
     db.students = db.students || [];
@@ -566,6 +688,7 @@
     syncFromCloud:syncFromCloud, pushToCloud:pushToCloud, forcePullFromCloud:forcePullFromCloud, testCloudWrite:testCloudWrite,
     getSession:getSession, setSession:setSession, clearSession:clearSession,
     uid:uid, byId:byId, byPhone:byPhone, rand:rand, fix:fix, findKP:findKP, addPoints:addPoints,
+    deleteClassData:deleteClassData, purgeClassData:purgeClassData, purgeOrphanClassData:purgeOrphanClassData,
     SYNC_COLL:SYNC_COLL, SYNC_NAMES:SYNC_NAMES
   };
 })(window);

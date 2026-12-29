@@ -96,6 +96,10 @@
     }).join('');
     var html = card('班级与学生管理',
       classSelector(c)+
+      '<div class="row wrap" style="margin-bottom:8px">'+
+      '<button class="btn btn-sm btn-danger" id="btn-del-class">🗑️ 删除本班</button>'+
+      '<button class="btn btn-sm" id="btn-purge">🧹 清理已删班级残留</button>'+
+      '<span class="muted" style="font-size:12px">删除只针对当前选中的班级；学生账号与积分会保留</span></div>'+
       '<div class="row"><button class="btn btn-primary" id="btn-import">批量导入学生</button>'+
       '<button class="btn" id="btn-addstu">单个添加</button>'+
       '<span class="muted">格式：姓名,手机号,学号,家长手机号（家长手机号可留空自动生成）</span></div>')+
@@ -133,6 +137,8 @@
     var sel=$('class-select'); if(sel){ sel.onchange=function(){ App.setCurrentClass(sel.value); UI.toast('已切换到 '+UI.esc(currentClass().name)); App.render(); }; }
     document.querySelectorAll('[data-bind]').forEach(function(x){ x.onclick=function(){ bindParent(x.getAttribute('data-bind')); }; });
     document.querySelectorAll('[data-delstu]').forEach(function(x){ x.onclick=function(){ delStu(x.getAttribute('data-delstu')); }; });
+    var b3=$('btn-del-class'); if(b3) b3.onclick=function(){ deleteClass(currentClass()?currentClass().id:''); };
+    var b4=$('btn-purge'); if(b4) b4.onclick=purgeResidual;
   }
   function showImport(){
     var body='<p class="muted">每行一个学生，用<b>逗号</b>分隔字段（中英文逗号、制表符、空格均可）：<br>'+
@@ -233,6 +239,62 @@
       c.studentIds=(c.studentIds||[]).filter(function(id){return id!==stuId;});
       var stu=DB.byId(db.students,stuId); if(stu&&stu.parentId){ var p=DB.byId(db.parents,stu.parentId); if(p) p.studentId=null; }
       DB.save(db); UI.toast('已移除'); App.render(); });
+  }
+
+  /* ---------- v2.29：删除班级 ---------- */
+  function deleteClass(targetId){
+    var db=DB.get();
+    var id=String(targetId==null?'':targetId).trim();
+    if(!id){ UI.toast('未指定要删除的班级'); return; }
+    var target=DB.byId(db.classes,id);
+    if(!target){ UI.toast('目标班级不存在或已被删除'); return; }
+    if(target.teacherId && target.teacherId!==App.user.id){ UI.toast('无权限：该班级不属于当前账号，无法删除'); return; }
+    var stu=studentsOf(target,db).length;
+    var hws=(db.homework||[]).filter(function(h){ return h && h.classId===target.id; }).length;
+    var subs=(db.submissions||[]).filter(function(s){ var h=DB.byId(db.homework,s.hwId); return h && h.classId===target.id; }).length;
+    var body='<div style="font-size:15px;margin-bottom:8px">将删除班级：<b>'+UI.esc(target.name)+'</b> <span class="muted" style="font-size:12px">(ID:'+target.id.slice(-6)+')</span></div>'+
+      '<ul class="muted" style="font-size:13px;line-height:1.95;padding-left:18px">'+
+      '<li>班级记录：1 个</li>'+
+      '<li>该班学生：'+stu+' 人（<b>账号与积分保留</b>，仅解除班级归属）</li>'+
+      '<li>该班作业：'+hws+' 个（<b>一并删除</b>）</li>'+
+      '<li>相关提交记录：'+subs+' 条（<b>一并删除</b>）</li>'+
+      '</ul>'+
+      '<div class="imp-tip">删除后不可恢复。只删除你选中的这一个班级，同名的其它班级不受影响。</div>';
+    UI.modal({title:'⚠️ 删除班级', body:body, actions:[
+      {label:'取消',cls:''},
+      {label:'确认删除',cls:'btn-danger',onClick:async function(close){
+        try{
+          var db2=DB.get();
+          var r=DB.deleteClassData(db2,id,App.user.id);
+          if(!r.ok){ UI.toast(r.msg); close(); return; }
+          if(App.currentClassId===id){
+            var rest=db2.classes.filter(function(c){ return c.teacherId===App.user.id; });
+            App.setCurrentClass(rest.length?rest[0].id:null);
+          }
+          var sync=await DB.save(db2);
+          close();
+          var st=r.stat||{};
+          if(sync&&sync.ok){
+            UI.toast('已删除班级「'+r.name+'」'+(st.homework?('，含 '+st.homework+' 个作业、'+st.submissions+' 条提交'):'')+'；学生账号与积分保留',4000);
+          } else {
+            UI.toast('班级已在本机删除，但云端同步失败：'+((sync&&sync.errMsg)||'未知原因')+'，请点顶部 🔄 同步重试',7000);
+          }
+          App.render();
+        }catch(e){
+          UI.toast('删除失败：'+((e&&e.message)||'未知错误')+'，数据未改动',5000);
+        }
+      }}
+    ]});
+  }
+
+  /* 清理「已删除班级」遗留的旧数据 */
+  function purgeResidual(){
+    var db=DB.get();
+    var stat=DB.purgeOrphanClassData(db);
+    if(!stat || !stat.total){ UI.toast('未发现指向已删除班级的残留数据'); return; }
+    DB.save(db);
+    UI.toast('已清理残留：'+stat.students+' 名学生的班级归属、'+stat.homework+' 个作业、'+stat.submissions+' 条提交记录、'+stat.challenges+' 个关卡推送范围',5000);
+    App.render();
   }
 
   /* ---------- AI 作业批改 ---------- */
