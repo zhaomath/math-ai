@@ -555,8 +555,17 @@
     var c = ch ? JSON.parse(JSON.stringify(ch)) : Challenge.blankChallenge(presetUnit||units[0].id, (Challenge.unitById(db,presetUnit||units[0].id)||{}).name);
     if(!c.title){ var u0=Challenge.unitById(db,c.unitId); c.title=(u0?u0.name:'数学')+' · '+(Challenge.DIFFS[c.difficulty]||Challenge.DIFFS.easy).label+'关'; }
     var diffOpts=Challenge.DIFF_ORDER.map(function(k){ var d=Challenge.DIFFS[k]; return '<option value="'+k+'"'+(c.difficulty===k?' selected':'')+'>'+d.icon+' '+d.label+'</option>'; }).join('');
-    var cls=(db.classes||[]).map(function(x){ return '<label class="ce-chk"><input type="checkbox" class="ce-cls" value="'+x.id+'"'+(c.classIds.indexOf(x.id)>-1?' checked':'')+'> '+UI.esc(x.name)+'（'+(x.studentIds||[]).length+'人）</label>'; }).join('')||'<div class="muted">暂无班级</div>';
-    var stus=(db.students||[]).map(function(x){ return '<label class="ce-chk"><input type="checkbox" class="ce-stu" value="'+x.id+'"'+(c.studentIds.indexOf(x.id)>-1?' checked':'')+'> '+UI.esc(x.name)+'</label>'; }).join('')||'<div class="muted">暂无学生</div>';
+    /* 班级选择器：点击切换班级，学生区联动刷新 */
+    var myCls=global.Challenge?Challenge.classesOfTeacher(db,App.user.id):(db.classes||[]);
+    var clsRows=myCls.map(function(x){
+      var n=(global.Challenge?Challenge.studentsOfClass(db,x.id):studentsOf(x,db)).length;
+      return '<div class="ce-classrow" data-cls="'+x.id+'">'+
+        '<span class="ce-cls-main"><b>'+UI.esc(x.name)+'</b>'+
+        '<span class="muted" style="font-size:11px">（'+n+' 人 · ID:'+x.id.slice(-6)+'）</span></span>'+
+        '<label class="ce-cls-pick" onclick="event.stopPropagation()"><input type="checkbox" class="ce-cls" value="'+x.id+'"'+(c.classIds.indexOf(x.id)>-1?' checked':'')+'> 推送</label>'+
+      '</div>';
+    }).join('')||'<div class="muted">暂无班级</div>';
+
     var bankBox='<div class="muted">该单元在「教师知识库」中还没有打了单元标签的题目。可先到题库页给题目打标签，或直接用自动生成。</div>';
 
     var body=
@@ -573,8 +582,9 @@
       '<div id="ce-bank" style="display:none">'+bankBox+'</div>'+
       '<div class="imp-field">推送范围</div>'+
       '<label class="ce-chk"><input type="checkbox" id="ce-all"'+((!c.classIds.length&&!c.studentIds.length)?' checked':'')+'> 面向全部学生</label>'+
-      '<div class="ce-scope">'+cls+'</div>'+
-      '<div class="ce-scope">'+stus+'</div>';
+      '<div class="muted" style="font-size:12px;margin-bottom:4px">① 先点选一个班级查看学生　② 勾选「推送」= 整班纳入　③ 下方可单独勾选学生</div>'+
+      '<div class="ce-classbar" id="ce-classes">'+clsRows+'</div>'+
+      '<div class="ce-scope" id="ce-stu-box"><div class="muted">正在加载班级学生…</div></div>';
 
     UI.modal({title:(ch?'编辑关卡':'新建关卡'), body:body, actions:[
       {label:'取消',cls:''},
@@ -619,6 +629,43 @@
     if(su) su.onchange=function(){ var b=document.getElementById('ce-bank'); if(b) b.style.display=(su.value==='bank')?'block':'none'; if(su.value==='bank') refreshBank(); };
     var un=document.getElementById('ce-unit');
     if(un) un.onchange=refreshBank;
+
+    /* ---------- 班级 ↔ 学生联动 ---------- */
+    var curCls=(c.classIds&&c.classIds.length)?c.classIds[0]:(myCls.length?myCls[0].id:'');
+    var pickedStu={};
+    (c.studentIds||[]).forEach(function(id){ pickedStu[id]=1; });
+
+    function renderStudents(){
+      var box=document.getElementById('ce-stu-box'); if(!box) return;
+      var cls=DB.byId(db.classes,curCls);
+      if(!cls){ box.innerHTML='<div class="muted">请先在上面点选一个班级</div>'; return; }
+      var list=global.Challenge?Challenge.studentsOfClass(db,curCls):studentsOf(cls,db);
+      box.innerHTML='<div class="ce-stu-head">「'+UI.esc(cls.name)+'」的学生（'+list.length+' 人）'+
+        '<span class="muted" style="font-size:11px">切换班级会清空已勾选学生</span></div>'+
+        (list.length? list.map(function(s){
+          return '<label class="ce-chk"><input type="checkbox" class="ce-stu" value="'+s.id+'"'+(pickedStu[s.id]?' checked':'')+'> '+
+            UI.esc(s.name)+(s.studentNo?'<span class="muted" style="font-size:11px"> '+UI.esc(s.studentNo)+'</span>':'')+'</label>';
+        }).join('') : '<div class="muted">该班暂无学生</div>');
+    }
+    function selectClass(id){
+      curCls=id;
+      pickedStu={};   // 切换班级 → 清除上一班级的学生勾选
+      document.querySelectorAll('.ce-classrow').forEach(function(r){
+        r.classList.toggle('active', r.getAttribute('data-cls')===id);
+      });
+      renderStudents();
+    }
+    document.querySelectorAll('.ce-classrow').forEach(function(r){
+      r.onclick=function(){ selectClass(r.getAttribute('data-cls')); };
+    });
+    var allBox=document.getElementById('ce-all');
+    if(allBox) allBox.onchange=function(){
+      var on=allBox.checked;
+      document.querySelectorAll('.ce-cls').forEach(function(x){ x.disabled=on; });
+      var cb=document.getElementById('ce-classes'); if(cb) cb.classList.toggle('ce-disabled',on);
+      var sb=document.getElementById('ce-stu-box'); if(sb) sb.classList.toggle('ce-disabled',on);
+    };
+    selectClass(curCls);
   }
 
   /* ---------- 统一核对入库弹窗（所有上传方式共用） ---------- */

@@ -150,6 +150,39 @@
              bonus: clearBonus, perRight: perRight, record: rec };
   }
 
+  /* ---------- 教师端：按班级取学生 / 取本人班级 ---------- */
+  /* 取某班学生：班级 studentIds 与学生记录 classId 双通道合并，
+   * 避免个别学生 classId 未同步导致漏显示或错显示。 */
+  function studentsOfClass(db, classId) {
+    if (!db || !classId) return [];
+    var cls = null, i;
+    for (i = 0; i < (db.classes || []).length; i++) {
+      if (db.classes[i] && db.classes[i].id === classId) { cls = db.classes[i]; break; }
+    }
+    if (!cls) return [];
+    var seen = {}, out = [];
+    (cls.studentIds || []).forEach(function (id) {
+      if (!seen[id]) {
+        seen[id] = 1;
+        for (var j = 0; j < (db.students || []).length; j++) {
+          if (db.students[j] && db.students[j].id === id) { out.push(db.students[j]); break; }
+        }
+      }
+    });
+    (db.students || []).forEach(function (st) {
+      if (st && st.classId === classId && !seen[st.id]) { seen[st.id] = 1; out.push(st); }
+    });
+    return out;
+  }
+
+  /* 当前教师名下的班级（无归属标记的历史班级也一并显示） */
+  function classesOfTeacher(db, teacherId) {
+    if (!db) return [];
+    return (db.classes || []).filter(function (c) {
+      return c && (!c.teacherId || c.teacherId === teacherId);
+    });
+  }
+
   /* ---------- 教师端：新建关卡默认值 ---------- */
   function blankChallenge(unitId, unitName) {
     return {
@@ -187,6 +220,7 @@
     studentClass: studentClass, visibleChallenges: visibleChallenges,
     buildQuestions: buildQuestions, myRecord: myRecord, mySummary: mySummary,
     settle: settle, blankChallenge: blankChallenge, challengeStats: challengeStats,
+    studentsOfClass: studentsOfClass, classesOfTeacher: classesOfTeacher,
     praise: praise, starText: starText, diffLevel: diffLevel
   };
 })(window);
