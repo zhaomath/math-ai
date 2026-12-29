@@ -71,36 +71,126 @@
   }
 
   /* ---------- 组题 ---------- */
+  /* 找出第一道未作答（correct 仍为 null）的题；全部作答返回 -1 */
+  function firstUnanswered(answers){
+    var list = Array.isArray(answers) ? answers : [];
+    for (var i = 0; i < list.length; i++) {
+      if (!list[i] || list[i].correct === null || list[i].correct === undefined) return i;
+    }
+    return -1;
+  }
+
+  /* ---------- 答案宽松等价判定 ---------- */
+  /* 学生写 "1.5"、标准答案是 "3/2"（或 "50%"、"1又1/2"、"1,500"）时也应判对，
+   * 避免"明明做对了却显示 0 对"。 */
+  function toNum(s){
+    s = String(s == null ? '' : s).trim().replace(/\s+/g, '');
+    if (!s) return NaN;
+    if (/^-?\d+(\.\d+)?%$/.test(s)) return parseFloat(s) / 100;
+    var m = s.match(/^(-?\d+)又(\d+)\/(\d+)$/);
+    if (m) return parseFloat(m[1]) + parseFloat(m[2]) / parseFloat(m[3]);
+    m = s.match(/^(-?\d+)\/(\d+)$/);
+    if (m) return parseFloat(m[1]) / parseFloat(m[2]);
+    m = s.match(/^(-?[\d,]+(?:\.\d+)?)$/);
+    if (m) return parseFloat(m[1].replace(/,/g, ''));
+    return NaN;
+  }
+  function equiv(a, b){
+    var sa = String(a == null ? '' : a).replace(/\s+/g, '');
+    var sb = String(b == null ? '' : b).replace(/\s+/g, '');
+    if (sa === sb) return true;
+    var x = toNum(sa), y = toNum(sb);
+    if (!isNaN(x) && !isNaN(y)) return Math.abs(x - y) <= Math.max(1e-9, Math.abs(x) * 1e-4);
+    return false;
+  }
+
+  /* 题干归一化，用于判重（忽略空格与常见标点差异） */
+  function qKey(stem){
+    return String(stem||'').replace(/\s+/g,'').replace(/[，。、；：,.;:]/g,'');
+  }
+
   function buildQuestions(ch, db) {
     var out = [];
     var want = ch.qCount || 8;
+    var seen = {};
+    function add(q){ var k=qKey(q.stem); if(!k||seen[k]) return false; seen[k]=1; out.push(q); return true; }
+
+    // 1) 已固定的关卡题目快照：同一关卡每次进入题目一致，便于反复挑战与复习
+    if (ch.questions && ch.questions.length) {
+      for (var s0 = 0; s0 < ch.questions.length && out.length < want; s0++) {
+        var snap = ch.questions[s0];
+        if (!snap) continue;
+        add({
+          id: snap.id, stem: snap.stem, answer: String(snap.answer == null ? '' : snap.answer),
+          options: snap.options || null, type: snap.type || '填空', kp: snap.kp || '',
+          unit: snap.unit || ch.unitId, source: snap.source || '自动生成'
+        });
+      }
+      if (out.length) return out;
+    }
+
+    // 2) 教师从题库指定的题目（同样去重）
     var ids = ch.questionIds || [];
     for (var i = 0; i < ids.length && out.length < want; i++) {
       var q = DB.byId(db.questionBank, ids[i]);
       if (!q) continue;
-      out.push({
+      add({
         id: q.id, stem: q.stem, answer: String(q.answer == null ? '' : q.answer),
         options: q.options || null, type: q.type || '填空', kp: q.kp || '',
         unit: q.unit || ch.unitId, source: '教师题库'
       });
     }
-    // 题库不足时按本单元知识点自动生成，保证关卡始终可玩
+
+    // 3) 题库不足时按本单元知识点自动生成：
+    //    轮询知识点保证覆盖面，题干去重避免重复题（部分知识点模板固定，更需去重）
     if (out.length < want) {
       var pool = kpsOf(ch.unitId);
       var d = diffLevel(ch.difficulty);
-      var need = want - out.length;
-      for (var j = 0; j < need; j++) {
-        if (!pool.length) break;
-        var kp = pool[j % pool.length];
-        var m = kp.make(d);
-        out.push({
-          id: 'cq_' + ch.id + '_' + j + '_' + Date.now().toString(36),
-          stem: m.q, answer: String(m.a), options: m.options || null,
-          type: kp.type, kp: kp.name, unit: kp.unit, source: '自动生成'
-        });
+      if (pool.length) {
+        var guard = 0, maxGuard = want * 24;
+        // 第一轮：严格用本关卡难度；不足时第二轮才换同知识点的其它难度补量
+        while (out.length < want && guard < maxGuard) {
+          var kp = pool[guard % pool.length];
+          guard++;
+          if (!kp) break;
+          var m = kp.make(d);
+          if (!m || !m.q) continue;
+          add({
+            id: 'cq_' + ch.id + '_' + out.length + '_' + Date.now().toString(36),
+            stem: m.q, answer: String(m.a), options: m.options || null,
+            type: kp.type, kp: kp.name, unit: kp.unit, source: '自动生成'
+          });
+        }
+        var g2 = 0;
+        while (out.length < want && g2 < maxGuard) {
+          var kp2 = pool[g2 % pool.length];
+          g2++;
+          if (!kp2) break;
+          for (var t = 0; t < 3; t++) {
+            var dd = ((d - 1 + t) % 3) + 1;      // 同知识点的其它难度
+            if (dd === d) continue;
+            var m2 = kp2.make(dd);
+            if (!m2 || !m2.q) continue;
+            if (add({
+              id: 'cq_' + ch.id + '_' + out.length + '_' + Date.now().toString(36),
+              stem: m2.q, answer: String(m2.a), options: m2.options || null,
+              type: kp2.type, kp: kp2.name, unit: kp2.unit, source: '自动生成'
+            })) break;
+          }
+        }
       }
     }
     return out;
+  }
+
+  /* 把本次生成的题目固化为关卡快照（教师改题后需重新生成） */
+  function freezeQuestions(ch, questions){
+    if (!ch) return;
+    ch.questions = (questions||[]).map(function(q){
+      return { id:q.id, stem:q.stem, answer:q.answer, options:q.options||null,
+               type:q.type, kp:q.kp, unit:q.unit, source:q.source };
+    });
+    ch.questionsAt = Date.now();
   }
 
   /* ---------- 闯关记录 ---------- */
@@ -222,6 +312,7 @@
     studentClass: studentClass, visibleChallenges: visibleChallenges,
     buildQuestions: buildQuestions, myRecord: myRecord, mySummary: mySummary,
     settle: settle, blankChallenge: blankChallenge, challengeStats: challengeStats,
+    freezeQuestions: freezeQuestions, qKey: qKey, equiv: equiv, toNum: toNum, firstUnanswered: firstUnanswered,
     studentsOfClass: studentsOfClass, classesOfTeacher: classesOfTeacher,
     praise: praise, starText: starText, diffLevel: diffLevel
   };

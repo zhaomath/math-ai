@@ -707,6 +707,8 @@
         var qIds=[]; document.querySelectorAll('.ce-q').forEach(function(x){ if(x.checked) qIds.push(x.value); });
         c.questionIds=qIds;
         c.kps=Challenge.kpsOf(c.unitId).map(function(k){return k.name;});
+        // 关卡内容有变动 → 清空旧题目快照，下次挑战按新配置重新生成
+        c.questions=null; c.questionsAt=0;
         c.status='published'; c.updatedAt=Date.now();
         var db2=DB.get(); db2.challenges=db2.challenges||[];
         if(ch){

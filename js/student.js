@@ -195,8 +195,13 @@
     var db=DB.get();
     var qs=Challenge.buildQuestions(ch,db);
     if(!qs.length) return set(card('这个关卡暂时没有题目','<a class="btn" href="#/student/challenge">← 返回地图</a>'));
+    // 首次进入：把题目固化为关卡快照，之后每次挑战题目一致（避免题目乱跳、便于反复练）
+    if(!ch.questions || !ch.questions.length){
+      Challenge.freezeQuestions(ch, qs);
+      DB.save(db);
+    }
     var answers=qs.map(function(){ return {value:'',correct:null,errorType:null,reason:null}; });
-    var idx=0, right=0, combo=0, maxCombo=0;
+    var idx=0, right=0, combo=0, maxCombo=0, advancing=false;
     var d=Challenge.DIFFS[ch.difficulty]||Challenge.DIFFS.easy;
 
     function draw(){
@@ -229,13 +234,19 @@
       var val=((inp&&inp.value)||'').trim();
       if(!val) return false;
       var g=AI.gradeQuestion(q,val);
+      // 兜底：分数 / 小数 / 百分数 / 带分数 等价写法也判对（避免"做对了却算错"）
+      if(!g.correct && global.Challenge && Challenge.equiv(q.answer, val)){
+        g={ correct:true, errorType:null, errorLoc:null, reason:null };
+      }
       a.value=val; a.errorType=g.errorType; a.reason=g.reason;
       var fb=document.getElementById('ch-fb');
       if(g.correct){
         a.correct=true; right++; combo++; if(combo>maxCombo) maxCombo=combo;
         fb.className='feedback ok';
         fb.innerHTML='✅ 答对啦！+2 积分'+(combo>1?('　🔥 连击 '+combo+'！'):'');
-        setTimeout(function(){ next(true); }, fromOpt?520:760);
+        // 答对后禁用「下一题」，避免手动点击与自动推进叠加造成跳题（漏答被算错）
+        var nb=document.getElementById('ch-next'); if(nb) nb.disabled=true;
+        setTimeout(function(){ advance(); }, fromOpt?520:760);
         return true;
       }
       a.correct=false; combo=0;
@@ -245,14 +256,28 @@
       if(h) h.onclick=function(){ if(global.Analysis) Analysis.modal(q,{errorType:g.errorType,reason:g.reason,type:q.type,kp:q.kp}); };
       return false;
     }
-    function next(skipCheck){
-      if(!skipCheck){
-        if(answers[idx].correct) { /* 已答对 */ }
-        else { check(false); return; }   // 答错允许重答，不自动跳题
-      }
-      if(idx<qs.length-1){ idx++; draw(); } else finish();
+    /* 唯一的推进入口：自动跳题与手动点击都走这里，杜绝重复推进 */
+    function advance(){
+      if(advancing) return;
+      advancing=true;
+      setTimeout(function(){
+        advancing=false;
+        if(idx<qs.length-1){ idx++; draw(); } else { finish(); }
+      }, 40);
+    }
+    function next(){
+      if(advancing) return;              // 正在自动推进，忽略重复点击
+      var a=answers[idx];
+      if(a && a.correct===true) return;  // 已答对，等自动推进即可
+      check(false);                      // 未作答→提示；答错→留在本题可重答
     }
     async function finish(){
+      // 有未作答的题目 → 跳回第一道未作答的题，不直接结算（防止漏答被算成错）
+      var firstUn=global.Challenge?Challenge.firstUnanswered(answers):-1;
+      if(firstUn>-1){
+        UI.toast('还有题目没作答，已为你跳回去');
+        idx=firstUn; draw(); return;
+      }
       var results=qs.map(function(q,i){
         return {qid:q.id, value:answers[i].value, correct:!!answers[i].correct,
                 errorType:answers[i].errorType, reason:answers[i].reason};
