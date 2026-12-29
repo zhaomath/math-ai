@@ -259,6 +259,12 @@
    * 改为：按 id 合并，同 id 取 updatedAt 较新者；本地/云端独有记录都保留。
    * 这样无论哪端先提交，都不会再丢失另一端的数据。 */
   function tsOf(o){ return (o && typeof o.updatedAt==='number') ? o.updatedAt : 0; }
+  /* v2.31：删除墓碑（tombstone）
+   * 已删除的记录不物理抹除，而是打上 deleted 标记随云端同步，
+   * 这样其它设备同步时不会把「本地残留的旧记录」又写回云端导致复活。 */
+  function isDeleted(r){ return !!(r && r.deleted); }
+  function aliveArr(arr){ return (Array.isArray(arr)?arr:[]).filter(function(r){ return r && !isDeleted(r); }); }
+
   function mergeArr(local, cloud){
     local = Array.isArray(local) ? local : [];
     cloud = Array.isArray(cloud) ? cloud : [];
@@ -268,14 +274,19 @@
       if(!r || !r.id) return;
       var c = map[r.id];
       if(c){
+        delete map[r.id];
+        // 任一端标记删除 → 以墓碑为准（删除是最新意图），且墓碑要保留在本地以便继续同步
+        if(isDeleted(c) || isDeleted(r)){ out.push(isDeleted(c)?c:r); return; }
         // 同 id 冲突：云端严格更新则取云端；否则保留本地（本地刚编辑的优先，避免丢刚提交的内容）
         out.push(tsOf(c) > tsOf(r) ? c : r);
-        delete map[r.id];
       } else {
-        out.push(r); // 本地独有，保留
+        out.push(r); // 本地独有，保留（含墓碑，会随下次推送同步到云端）
       }
     });
-    Object.keys(map).forEach(function(id){ out.push(map[id]); }); // 云端独有，补入
+    Object.keys(map).forEach(function(id){
+      var r = map[id];
+      out.push(r); // 云端独有，补入（含墓碑）
+    });
     return out;
   }
   // 从同步文档里取出数组（兼容 {name,data:[...],ts} 与直接是数组两种形态）
@@ -362,6 +373,14 @@
     return stat;
   }
 
+  /* 物理清除班级删除标记（仅在确认所有设备都已同步时使用） */
+  function purgeClassTombstones(db){
+    if(!db || !Array.isArray(db.classes)) return 0;
+    var before=db.classes.length;
+    db.classes=db.classes.filter(function(c){ return !(c && isDeleted(c)); });
+    return before - db.classes.length;
+  }
+
   /* 清理「已删除班级」遗留的孤儿引用（历史残留体检） */
   function purgeOrphanClassData(db){
     var stat={ students:0, homework:0, submissions:0, challenges:0, total:0 };
@@ -416,6 +435,7 @@
       if(db.classes[i] && db.classes[i].id===id){ target=db.classes[i]; break; }
     }
     if(!target) return { ok:false, code:'NOT_FOUND', msg:'目标班级不存在或已被删除' };
+    if(isDeleted(target)) return { ok:false, code:'NOT_FOUND', msg:'目标班级已被删除（删除标记已同步，无需重复删除）' };
     if(target.teacherId && teacherId && target.teacherId!==teacherId){
       return { ok:false, code:'FORBIDDEN', msg:'无权限：该班级不属于当前账号，无法删除' };
     }
@@ -429,8 +449,12 @@
       challenges:(db.challenges||[]).slice()
     };
     try {
-      // 精确按 id 删除：同名班级不受影响
-      db.classes=(db.classes||[]).filter(function(c){ return c.id!==id; });
+      // 精确按 id 软删除（墓碑）：同名班级不受影响；墓碑随云端同步，杜绝其它设备复活
+      var now=Date.now();
+      db.classes=(db.classes||[]).map(function(c){
+        if(c && c.id===id){ c.deleted=true; c.deletedAt=now; c.updatedAt=now; }
+        return c;
+      });
       var stat=purgeClassData(db,id);
       return { ok:true, code:0, msg:'已删除班级「'+target.name+'」', name:target.name, stat:stat, backup:backup };
     } catch(e) {
@@ -689,6 +713,7 @@
     getSession:getSession, setSession:setSession, clearSession:clearSession,
     uid:uid, byId:byId, byPhone:byPhone, rand:rand, fix:fix, findKP:findKP, addPoints:addPoints,
     deleteClassData:deleteClassData, purgeClassData:purgeClassData, purgeOrphanClassData:purgeOrphanClassData,
+    isDeleted:isDeleted, aliveArr:aliveArr, purgeClassTombstones:purgeClassTombstones, mergeArr:mergeArr,
     SYNC_COLL:SYNC_COLL, SYNC_NAMES:SYNC_NAMES
   };
 })(window);

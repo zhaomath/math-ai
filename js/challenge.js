@@ -18,6 +18,7 @@
     challenge: { key:'challenge', label:'挑战', icon:'👑', color:'#eb5757', desc:'高手试炼' }
   };
   var DIFF_ORDER = ['easy', 'hard', 'challenge'];
+  function isDeleted(r){ return !!(r && r.deleted); }
 
   /* ---------- 单元 / 知识点 ---------- */
   function allUnits(db) {
@@ -55,6 +56,7 @@
     var cls = studentClass(db, student);
     return (db.challenges || []).filter(function (ch) {
       if (!ch || ch.status !== 'published') return false;
+      if (global.DB && DB.isDeleted && DB.isDeleted(ch)) return false;
       if (ch.studentIds && ch.studentIds.length) return ch.studentIds.indexOf(student.id) >= 0;
       if (ch.classIds && ch.classIds.length) return !!(cls && ch.classIds.indexOf(cls.id) >= 0);
       return true; // 推送范围为空 = 面向全部学生
@@ -157,7 +159,7 @@
     if (!db || !classId) return [];
     var cls = null, i;
     for (i = 0; i < (db.classes || []).length; i++) {
-      if (db.classes[i] && db.classes[i].id === classId) { cls = db.classes[i]; break; }
+      if (db.classes[i] && db.classes[i].id === classId && !isDeleted(db.classes[i])) { cls = db.classes[i]; break; }
     }
     if (!cls) return [];
     var seen = {}, out = [];
@@ -179,7 +181,7 @@
   function classesOfTeacher(db, teacherId) {
     if (!db) return [];
     return (db.classes || []).filter(function (c) {
-      return c && (!c.teacherId || c.teacherId === teacherId);
+      return c && !isDeleted(c) && (!c.teacherId || c.teacherId === teacherId);
     });
   }
 

@@ -110,7 +110,7 @@
   /* 班级学情分析 */
   function classAnalytics(classId){
     var db=DB.get();
-    var cls=DB.byId(db.classes, classId); if(!cls) return null;
+    var cls=DB.byId(db.classes, classId); if(!cls || DB.isDeleted(cls)) return null;
     var subs = db.submissions.filter(function(s){ var h=DB.byId(db.homework,s.hwId); return h && h.classId===classId; });
     // 双重保险取学生：班级 studentIds + 学生记录里的 classId
     var seen={}, students=[];

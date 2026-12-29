@@ -99,8 +99,9 @@ function makeDb() {
 let db = makeDb();
 let r = DB.deleteClassData(db, 'cA', 't1');
 ck('删除成功', r.ok === true, r.msg);
-ck('目标班级已移除', !db.classes.some(c => c.id === 'cA'));
-ck('同账号其它班级不受影响', db.classes.filter(c => c.teacherId === 't1').length === 2);
+ck('目标班级不再存活', !DB.aliveArr(db.classes).some(c => c.id === 'cA'));
+ck('删除留下墓碑标记（供多设备同步）', db.classes.some(c => c.id === 'cA' && DB.isDeleted(c)));
+ck('同账号其它班级不受影响', DB.aliveArr(db.classes).filter(c => c.teacherId === 't1').length === 2);
 ck('同名班级不受影响', db.classes.some(c => c.id === 'cB' && c.name === '六（2）班'));
 ck('他人班级不受影响', db.classes.some(c => c.id === 'cD'));
 ck('该班作业已删除', !db.homework.some(h => h.id === 'h1'));
@@ -140,7 +141,7 @@ const first = DB.deleteClassData(db, 'cA', 't1');
 const second = DB.deleteClassData(db, 'cA', 't1');
 ck('首次删除成功', first.ok === true);
 ck('重复删除不报错且提示已不存在', second.ok === false && second.code === 'NOT_FOUND', second.msg);
-ck('重复删除不产生额外副作用', db.classes.length === 3);
+ck('重复删除不产生额外副作用', DB.aliveArr(db.classes).length === 3);
 
 /* ---------- 4) 旧数据残留清理 ---------- */
 db = makeDb();
@@ -151,6 +152,7 @@ ck('残留清理：学生归属解除', (DB.byId(db.students, 's1') || {}).class
 ck('残留清理：孤儿作业删除', !db.homework.some(h => h.id === 'h1'));
 ck('残留清理：孤儿提交删除', !db.submissions.some(s => s.id === 'sub1'));
 ck('残留清理：正常数据不动', db.homework.some(h => h.id === 'h2') && db.classes.length === 3);
+ck('残留清理不动删除标记', db.classes.some(c => c.id === 'cA' && DB.isDeleted(c)) === false);
 const stat2 = DB.purgeOrphanClassData(db);
 ck('二次清理无残留（幂等）', stat2.total === 0, JSON.stringify(stat2));
 
@@ -205,7 +207,7 @@ if (fakeBtn && fakeBtn.onclick) {
     const dbNow = DB.get();
     const before = dbNow.classes.length;
     await act.onClick(function () {});
-    ck('UI 流程确实删除了目标班级', DB.get().classes.length === before - 1, before + ' → ' + DB.get().classes.length);
+    ck('UI 流程确实删除了目标班级', DB.aliveArr(DB.get().classes).length === before - 1, '存活 ' + before + ' → ' + DB.aliveArr(DB.get().classes).length);
     ck('UI 流程提示删除成功且保留学生账号', toasts.some(t => /已删除班级/.test(t)), toasts.join(' | '));
   }
 }
@@ -224,7 +226,7 @@ if (fb2 && fb2.onclick) {
   if (act && act.onClick) {
     await act.onClick(function () {});
     ck('云端同步失败时给出明确提示', toasts.some(t => /同步失败/.test(t)), toasts.join(' | '));
-    ck('同步失败时本地仍完成删除（待重试同步）', DB.get().classes.every(c => c.id !== 'cA'));
+    ck('同步失败时本地仍完成删除（待重试同步）', DB.aliveArr(DB.get().classes).every(c => c.id !== 'cA'));
     ck('同步失败时其它班级不受影响', DB.get().classes.some(c => c.id === 'cB'));
   }
 }

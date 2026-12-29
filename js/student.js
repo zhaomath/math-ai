@@ -5,7 +5,7 @@
 (function (global) {
   'use strict';
   var App=global.App=global.App||{};
-  function myClass(){ var db=DB.get(); return db.classes.find(function(c){return c.studentIds&&c.studentIds.indexOf(App.user.id)>=0;}) || (App.user.classId?DB.byId(db.classes,App.user.classId):null); }
+  function myClass(){ var db=DB.get(); return db.classes.find(function(c){return c && !DB.isDeleted(c) && c.studentIds && c.studentIds.indexOf(App.user.id)>=0;}) || (App.user.classId?DB.byId(db.classes,App.user.classId):null); }
   function myHW(){ var c=myClass(); if(!c) return []; var db=DB.get(); return db.homework.filter(function(h){return h.classId===c.id;}); }
   function unreviewed(){ var db=DB.get(); return myHW().filter(function(h){ return !db.submissions.some(function(s){return s.hwId===h.id&&s.studentId===App.user.id;}); }); }
 

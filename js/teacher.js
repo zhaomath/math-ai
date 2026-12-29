@@ -6,7 +6,7 @@
   'use strict';
   var App = global.App = global.App || {};
 
-  function myClasses(){ var db=DB.get(); return db.classes.filter(function(c){return c.teacherId===App.user.id;}); }
+  function myClasses(){ var db=DB.get(); return db.classes.filter(function(c){return c && c.teacherId===App.user.id && !DB.isDeleted(c);}); }
   function myClass(){ return myClasses()[0] || null; }
   // 当前选中班级（优先 persisted currentClassId，否则第一个班级）
   function currentClass(){
@@ -99,6 +99,7 @@
       '<div class="row wrap" style="margin-bottom:8px">'+
       '<button class="btn btn-sm btn-danger" id="btn-del-class">🗑️ 删除本班</button>'+
       '<button class="btn btn-sm" id="btn-purge">🧹 清理已删班级残留</button>'+
+      '<button class="btn btn-sm" id="btn-doctor">🏥 班级体检</button>'+
       '<span class="muted" style="font-size:12px">删除只针对当前选中的班级；学生账号与积分会保留</span></div>'+
       '<div class="row"><button class="btn btn-primary" id="btn-import">批量导入学生</button>'+
       '<button class="btn" id="btn-addstu">单个添加</button>'+
@@ -121,7 +122,7 @@
     var db=DB.get();
     // 避免同一位教师重复创建同名班级
     var exists=false;
-    for(var i=0;i<db.classes.length;i++){ if(db.classes[i].teacherId===App.user.id && db.classes[i].name===name){ exists=true; break; } }
+    for(var i=0;i<db.classes.length;i++){ if(db.classes[i] && !DB.isDeleted(db.classes[i]) && db.classes[i].teacherId===App.user.id && db.classes[i].name===name){ exists=true; break; } }
     if(exists){ UI.toast('班级「'+name+'」已存在'); return; }
     var cls={ id:DB.uid('c'), name:name, grade:grade, teacherId:App.user.id, school:App.user.school||'', studentIds:[] };
     db.classes.push(cls);
@@ -139,6 +140,7 @@
     document.querySelectorAll('[data-delstu]').forEach(function(x){ x.onclick=function(){ delStu(x.getAttribute('data-delstu')); }; });
     var b3=$('btn-del-class'); if(b3) b3.onclick=function(){ deleteClass(currentClass()?currentClass().id:''); };
     var b4=$('btn-purge'); if(b4) b4.onclick=purgeResidual;
+    var b5=$('btn-doctor'); if(b5) b5.onclick=classDoctorModal;
   }
   function showImport(){
     var body='<p class="muted">每行一个学生，用<b>逗号</b>分隔字段（中英文逗号、制表符、空格均可）：<br>'+
@@ -295,6 +297,108 @@
     DB.save(db);
     UI.toast('已清理残留：'+stat.students+' 名学生的班级归属、'+stat.homework+' 个作业、'+stat.submissions+' 条提交记录、'+stat.challenges+' 个关卡推送范围',5000);
     App.render();
+  }
+
+  /* ---------- v2.31 班级体检（排查已注销班级残留） ---------- */
+  function classDoctor(){
+    var db=DB.get();
+    var mine=(db.classes||[]).filter(function(c){ return c && c.teacherId===App.user.id; });
+    var alive=mine.filter(function(c){ return !DB.isDeleted(c); });
+    var tombs=mine.filter(function(c){ return DB.isDeleted(c); });
+    var ph=(App.user&&App.user.phone)||'';
+    var twins=(db.users||[]).filter(function(u){ return u && u.phone && u.phone===ph && u.id!==App.user.id; });
+    var curId=App.currentClassId||'';
+    var cur=curId?DB.byId(db.classes,curId):null;
+    var curBad=!!curId && (!cur || DB.isDeleted(cur));
+
+    var rows=alive.map(function(c){
+      return '<div class="list-item"><div style="flex:1"><b>'+UI.esc(c.name)+'</b>'+
+        '<div class="muted">ID:'+c.id.slice(-6)+' · 学生 '+(c.studentIds||[]).length+' 人 · '+(c.grade||'')+'年级</div></div>'+
+        '<span class="pill ok">正常</span></div>';
+    }).join('')||'<p class="muted">本账号暂无存活班级</p>';
+
+    var tombRows=tombs.map(function(c){
+      return '<div class="list-item"><div style="flex:1">'+UI.esc(c.name)+
+        '<div class="muted">ID:'+c.id.slice(-6)+' · 删除于 '+(c.deletedAt?UI.fmtDate(c.deletedAt):'未知')+'</div></div>'+
+        '<span class="pill warn">已注销</span></div>';
+    }).join('');
+
+    var twinRows=twins.map(function(u){
+      var n=(db.classes||[]).filter(function(c){ return c && c.teacherId===u.id && !DB.isDeleted(c); }).length;
+      return '<li><b>'+UI.esc(u.name||'（未命名）')+'</b>　账号ID '+u.id+'　名下 '+n+' 个班级</li>';
+    }).join('');
+
+    var body=
+      '<div class="muted" style="font-size:12px;line-height:1.9;margin-bottom:8px">'+
+      '数据存放位置：<br>'+
+      '· 本机浏览器 localStorage 键 <b>'+DB.KEY+'</b>（其中 classes 数组保存全部班级）<br>'+
+      '· 本机 localStorage 键 <b>mathai_current_class_v1</b>（当前选中的班级指针）<br>'+
+      '· 云端 CloudBase 集合 <b>sync</b> 中的 <b>classes</b> 文档（多设备共享的权威数据）<br>'+
+      '· 关联数据：homework.classId、students.classId、challenges.classIds、submissions'+
+      '</div>'+
+      '<h4 style="margin:10px 0 4px">本账号班级（'+alive.length+' 个）</h4>'+rows+
+      (tombs.length? '<h4 style="margin:12px 0 4px">已注销班级（'+tombs.length+' 个，不会再显示，也不会被其它设备同步回来）</h4>'+tombRows : '')+
+      (twins.length? '<div class="imp-ai-note" style="margin-top:10px">⚠️ 同一手机号（'+ph+'）下存在 <b>'+twins.length+'</b> 个其它账号：'+
+        '<ul style="margin:6px 0 0 18px">'+twinRows+'</ul>'+
+        '<div>它们各自的班级互不可见。若你发现"班级忽有忽无"，多半是登录到了另一个账号——请用下方「合并同号账号」把班级归并到一个账号。</div></div>' : '')+
+      (curBad? '<div class="imp-ai-note" style="margin-top:10px">⚠️ 当前选中的班级（'+UI.esc(curId.slice(-6))+'）已被注销或不存在，界面可能仍显示它。<button class="btn btn-sm btn-primary" id="cd-fixcur">修复当前班级指针</button></div>' : '')+
+      '<div class="row wrap" style="margin-top:10px">'+
+      '<button class="btn btn-sm" id="cd-purge">🧹 清理已删班级残留</button>'+
+      '<button class="btn btn-sm" id="cd-tomb">🧽 清除删除标记</button>'+
+      '<button class="btn btn-sm btn-primary" id="cd-merge">🔗 合并同号账号</button>'+
+      '</div>';
+    return body;
+  }
+
+  function classDoctorModal(){
+    UI.modal({title:'🏥 班级体检', body:classDoctor(), actions:[{label:'关闭',cls:''}]});
+    var fix=document.getElementById('cd-fixcur');
+    if(fix) fix.onclick=function(){
+      var db=DB.get();
+      var alive=(db.classes||[]).filter(function(c){ return c && c.teacherId===App.user.id && !DB.isDeleted(c); });
+      App.setCurrentClass(alive.length?alive[0].id:null);
+      UI.toast('已把当前班级指针切到「'+(alive.length?alive[0].name:'无班级')+'」');
+      App.render();
+    };
+    var pm=document.getElementById('cd-purge');
+    if(pm) pm.onclick=function(){ purgeResidual(); setTimeout(function(){ App.render(); }, 200); };
+    var pt=document.getElementById('cd-tomb');
+    if(pt) pt.onclick=function(){
+      if(!confirm('清除删除标记后，若其它设备仍有旧记录，该班级可能重新出现。确认继续？')) return;
+      var db=DB.get(); var n=DB.purgeClassTombstones(db); DB.save(db);
+      UI.toast(n?('已清除 '+n+' 条删除标记'):'没有需要清除的删除标记'); App.render();
+    };
+    var mg=document.getElementById('cd-merge');
+    if(mg) mg.onclick=function(){ mergeSamePhoneClasses(); };
+  }
+
+  /* 合并同手机号账号：把其它同号账号名下的班级与学生归属转到当前账号 */
+  function mergeSamePhoneClasses(){
+    var db=DB.get();
+    var ph=(App.user&&App.user.phone)||'';
+    var twins=(db.users||[]).filter(function(u){ return u && u.phone && u.phone===ph && u.id!==App.user.id; });
+    if(!twins.length){ UI.toast('没有需要合并的同号账号'); return; }
+    var body='<p class="muted">将把以下账号名下的班级（含学生归属、作业）转到当前账号「'+UI.esc(App.user.name)+'」，完成后这些班级才会统一显示在您名下：</p>'+
+      twins.map(function(u){
+        var cls=(db.classes||[]).filter(function(c){ return c && c.teacherId===u.id && !DB.isDeleted(c); });
+        return '<label class="ce-chk"><input type="checkbox" class="mg-twin" value="'+u.id+'"'+(cls.length?' checked':'')+'> '+
+          UI.esc(u.name||'账号')+'（'+u.id+'）　班级：'+(cls.length?cls.map(function(c){return UI.esc(c.name);}).join('、'):'（无班级）')+'</label>';
+      }).join('');
+    UI.modal({title:'🔗 合并同号账号', body:body, actions:[
+      {label:'取消',cls:''},
+      {label:'合并到当前账号',cls:'btn-primary',onClick:function(close){
+        var moved=0;
+        document.querySelectorAll('.mg-twin').forEach(function(x){
+          if(!x.checked) return;
+          var from=x.value;
+          (db.classes||[]).forEach(function(c){ if(c && c.teacherId===from){ c.teacherId=App.user.id; c.updatedAt=Date.now(); moved++; } });
+          (db.users||[]).forEach(function(u){ if(u && u.id===from){ u.role='archived'; u.updatedAt=Date.now(); } });
+        });
+        DB.save(db); close();
+        UI.toast(moved?('已转移 '+moved+' 个班级到当前账号'):'没有转移任何班级');
+        App.render();
+      }}
+    ]});
   }
 
   /* ---------- AI 作业批改 ---------- */
